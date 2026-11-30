@@ -245,13 +245,41 @@ def validate_cow_payload(data, today_date=None):
         gestation_days = gestation_days or 0
 
     raw_ag = (data.get('age_group') or '').strip()
-    age_group = raw_ag or 'Полновозрастные коровы (2+ лакт.)'
+    if not raw_ag and lactation == 1:
+        age_group = 'Коровы 1-й лактации (первотёлки)'
+    elif not raw_ag and lactation == 0:
+        age_group = 'Нетели (>18 мес.)'
+    else:
+        age_group = raw_ag or 'Полновозрастные коровы (2+ лакт.)'
+
     if age_group not in Config.AGE_GROUPS:
         norm_ag = normalize_age_group(age_group, lactation)
         if norm_ag in Config.AGE_GROUPS:
             age_group = norm_ag
         else:
             errors.append(f'Недопустимая половозрастная группа (ПВГ): «{raw_ag}».')
+
+    if age_group in ('Телята (до 6 мес.)', 'Ремонтный молодняк (6–18 мес.)', 'Нетели (>18 мес.)', 'Бычки на откорме'):
+        if lactation is not None and lactation > 0:
+            errors.append(f'Для группы «{age_group}» номер лактации должен быть 0 или не указываться.')
+        if lactation_days is not None and lactation_days > 0:
+            errors.append(f'Для группы «{age_group}» дни лактации (DIM) не указываются.')
+    elif age_group == 'Коровы 1-й лактации (первотёлки)':
+        if lactation is None:
+            lactation = 1
+        elif lactation != 1:
+            errors.append('Для группы «Коровы 1-й лактации (первотёлки)» номер лактации должен быть равен 1.')
+    elif age_group == 'Полновозрастные коровы (2+ лакт.)':
+        if lactation is not None and lactation < 2:
+            errors.append('Для группы «Полновозрастные коровы (2+ лакт.)» укажите лактацию 2 или выше (для 1-й лактации выберите группу первотёлок).')
+    elif age_group == 'Новотельные коровы (0–30 дн DIM)':
+        if lactation is not None and lactation < 1:
+            errors.append('Для группы «Новотельные коровы (0–30 дн DIM)» номер лактации должен быть 1 или выше.')
+        if lactation_days is not None and lactation_days > 30:
+            errors.append('Для группы «Новотельные коровы (0–30 дн DIM)» дни лактации (DIM) не могут превышать 30.')
+    elif age_group == 'Сухостойные коровы':
+        if lactation is not None and lactation < 1:
+            errors.append('Для группы «Сухостойные коровы» номер лактации должен быть 1 или выше (до первого отёла выбирайте «Нетели (>18 мес.)»).')
 
     ear_tag = (data.get('ear_tag') or '').strip()[:50] or None
     breed = (data.get('breed') or '').strip()[:80] or Config.DEFAULT_BREED

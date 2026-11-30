@@ -70,6 +70,7 @@
                         <div class="col-md-4">
                             <label for="lactation" class="form-label fw-semibold">Номер лактации</label>
                             <input type="number" class="form-control" id="lactation" name="lactation" min="0" max="20" value="{{ cow.lactation if cow.lactation is not none else '' }}">
+                            <div class="form-text small" id="lactationHint"></div>
                         </div>
 
                         <div class="col-md-4">
@@ -145,30 +146,122 @@
 {% block extra_js %}
 <script>
 $(document).ready(function() {
-    function updateLactationPhase() {
+    function syncLactationValidity(autoSwitchedMsg) {
+        var grp = ($('#age_group').val() || '').toLowerCase();
+        var $lact = $('#lactation');
+        var $dim = $('#lactation_days');
+        var $hint = $('#lactationHint');
+        var lactRaw = ($lact.val() || '').trim();
+        var lactVal = lactRaw === '' ? null : parseInt(lactRaw, 10);
+        var dimRaw = ($dim.val() || '').trim();
+        var dimVal = dimRaw === '' ? null : parseInt(dimRaw, 10);
+
+        var lactEl = $lact.get(0);
+        var dimEl = $dim.get(0);
+        if (lactEl) lactEl.setCustomValidity('');
+        if (dimEl) dimEl.setCustomValidity('');
+
+        if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1 || grp.indexOf('нетел') !== -1) {
+            $hint.html('<span class="text-muted">Нелактирующая группа (0)</span>');
+            return;
+        }
+
+        if (grp.indexOf('первот') !== -1 || grp.indexOf('1-й лакт') !== -1) {
+            if (lactVal !== null && lactVal !== 1) {
+                if (lactEl) lactEl.setCustomValidity('Для первотёлок лактация должна быть равна 1.');
+                $hint.html('<span class="text-danger">Для первотёлок лактация = 1</span>');
+            } else {
+                $hint.html(autoSwitchedMsg ? ('<span class="text-primary">' + autoSwitchedMsg + '</span>') : '<span class="text-muted">Для первотёлок = 1 (при ≥ 2 переключится на 2+)</span>');
+            }
+        } else if (grp.indexOf('полновозраст') !== -1 || grp.indexOf('2+ лакт') !== -1) {
+            if (lactVal !== null && lactVal < 2) {
+                if (lactEl) lactEl.setCustomValidity('Для полновозрастных коров укажите лактацию 2 или выше.');
+                $hint.html('<span class="text-danger">Укажите лактацию ≥ 2</span>');
+            } else {
+                $hint.html(autoSwitchedMsg ? ('<span class="text-primary">' + autoSwitchedMsg + '</span>') : '<span class="text-muted">2-я лактация и выше (при 1 переключится на первотёлок)</span>');
+            }
+        } else if (grp.indexOf('новотел') !== -1) {
+            if (lactVal !== null && lactVal < 1) {
+                if (lactEl) lactEl.setCustomValidity('Для новотельной коровы укажите лактацию ≥ 1.');
+                $hint.html('<span class="text-danger">Укажите лактацию ≥ 1</span>');
+            } else {
+                $hint.html('<span class="text-muted">Лактация ≥ 1, период 0–30 дн. DIM</span>');
+            }
+            if (dimVal !== null && dimVal > 30 && dimEl) {
+                dimEl.setCustomValidity('Для новотельных коров дни лактации не могут превышать 30.');
+            }
+        } else if (grp.indexOf('сухосто') !== -1) {
+            if (lactVal !== null && lactVal < 1) {
+                if (lactEl) lactEl.setCustomValidity('Для сухостойной коровы укажите лактацию ≥ 1.');
+                $hint.html('<span class="text-danger">Укажите лактацию ≥ 1</span>');
+            } else {
+                $hint.html('<span class="text-muted">Лактация ≥ 1</span>');
+            }
+        } else {
+            $hint.html('');
+        }
+    }
+
+    function updateLactationPhase(opts) {
+        opts = opts || {};
         var grp = ($('#age_group').val() || '').toLowerCase();
         var dimVal = $('#lactation_days').val();
         var $badge = $('#lactationPhaseBadge');
+        var $lact = $('#lactation');
+        var $dim = $('#lactation_days');
         
         if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1) {
             $badge.html('<span class="badge bg-success-subtle text-success border border-success-subtle">Молодняк (нелактирующее)</span>');
-            $('#lactation_days').prop('readonly', true).addClass('bg-light').val('');
-            $('#lactation').prop('readonly', true).addClass('bg-light').val('0');
+            $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('');
+            $lact.prop('readonly', true).addClass('bg-light').attr({ min: 0, max: 20, placeholder: '0' }).val('0');
+            syncLactationValidity(opts.autoSwitchedMsg);
             return;
         } else if (grp.indexOf('нетел') !== -1) {
             $badge.html('<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Нетели</span>');
-            $('#lactation_days').prop('readonly', true).addClass('bg-light').val('');
-            $('#lactation').prop('readonly', true).addClass('bg-light').val('0');
+            $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('');
+            $lact.prop('readonly', true).addClass('bg-light').attr({ min: 0, max: 20, placeholder: '0' }).val('0');
+            syncLactationValidity(opts.autoSwitchedMsg);
             return;
         } else if (grp.indexOf('сухосто') !== -1) {
             $badge.html('<span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">Сухостойный период</span>');
-            $('#lactation_days').prop('readonly', true).addClass('bg-light').val('0');
-            $('#lactation').prop('readonly', false).removeClass('bg-light');
+            $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('0');
+            $lact.prop('readonly', false).removeClass('bg-light').attr({ min: 1, max: 20, placeholder: '1..15' });
+            if (opts.fromGroupChange && ($lact.val() || '').trim() === '0') {
+                $lact.val('');
+            }
+            syncLactationValidity(opts.autoSwitchedMsg);
             return;
         } else {
-            $('#lactation_days').prop('readonly', false).removeClass('bg-light');
-            $('#lactation').prop('readonly', false).removeClass('bg-light');
+            $dim.prop('readonly', false).removeClass('bg-light');
+            $lact.prop('readonly', false).removeClass('bg-light');
+            if (grp.indexOf('первот') !== -1 || grp.indexOf('1-й лакт') !== -1) {
+                $dim.attr('max', 1500);
+                $lact.attr({ min: 1, max: 20, placeholder: '1' });
+                if (opts.fromGroupChange) {
+                    $lact.val('1');
+                }
+            } else if (grp.indexOf('полновозраст') !== -1 || grp.indexOf('2+ лакт') !== -1) {
+                $dim.attr('max', 1500);
+                $lact.attr({ min: 2, max: 20, placeholder: '2..15' });
+                if (opts.fromGroupChange) {
+                    var curL = parseInt(($lact.val() || '').trim(), 10);
+                    if (!isNaN(curL) && curL < 2) {
+                        $lact.val('');
+                    }
+                }
+            } else if (grp.indexOf('новотел') !== -1) {
+                $dim.attr('max', 30);
+                $lact.attr({ min: 1, max: 20, placeholder: '1..15' });
+                if (opts.fromGroupChange && ($lact.val() || '').trim() === '0') {
+                    $lact.val('');
+                }
+            } else {
+                $dim.attr('max', 1500);
+                $lact.attr({ min: 0, max: 20, placeholder: '0..15' });
+            }
         }
+
+        syncLactationValidity(opts.autoSwitchedMsg);
 
         if (!dimVal || dimVal === '') {
             return;
@@ -188,9 +281,27 @@ $(document).ready(function() {
         }
     }
 
-    $('#age_group').change(updateLactationPhase);
-    $('#lactation_days').on('input', updateLactationPhase);
-    updateLactationPhase();
+    $('#age_group').change(function() {
+        updateLactationPhase({ fromGroupChange: true });
+    });
+    $('#lactation').on('input change', function() {
+        if ($(this).prop('readonly')) return;
+        var lactVal = parseInt(($(this).val() || '').trim(), 10);
+        var curAg = $('#age_group').val() || '';
+        if (lactVal === 1 && curAg === 'Полновозрастные коровы (2+ лакт.)') {
+            $('#age_group').val('Коровы 1-й лактации (первотёлки)');
+            updateLactationPhase({ autoSwitchedMsg: 'ПВГ авто: Коровы 1-й лактации' });
+            return;
+        }
+        if (!isNaN(lactVal) && lactVal >= 2 && curAg === 'Коровы 1-й лактации (первотёлки)') {
+            $('#age_group').val('Полновозрастные коровы (2+ лакт.)');
+            updateLactationPhase({ autoSwitchedMsg: 'ПВГ авто: Полновозрастные (2+)' });
+            return;
+        }
+        syncLactationValidity();
+    });
+    $('#lactation_days').on('input', function() { updateLactationPhase(); });
+    updateLactationPhase({ isInitial: true });
 
     $('#is_pregnant').change(function() {
         if (!$(this).is(':checked')) {

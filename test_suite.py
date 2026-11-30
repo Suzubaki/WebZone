@@ -1769,9 +1769,125 @@ class CattleSystemTestCase(unittest.TestCase):
         conn.commit()
         conn.close()
 
+    # 21. СОГЛАСОВАННОСТЬ ПОЛОВОЗРАСТНОЙ ГРУППЫ (ПВГ) И НОМЕРА ЛАКТАЦИИ / DIM
+    def test_21_age_group_lactation_consistency(self):
+        from domain import validate_cow_payload
+
+        today_str = datetime.now().strftime('%Y-%m-%d')
+
+        # 21.1 Автоподстановка лактации = 1 для первотёлок и ПВГ при отсутствии группы
+        cleaned_first, errs_first = validate_cow_payload({
+            'category': 'выбраковка',
+            'reason': 'Мастит',
+            'disposal_date': today_str,
+            'age_group': 'Коровы 1-й лактации (первотёлки)',
+        })
+        self.assertEqual(errs_first, [])
+        self.assertEqual(cleaned_first['lactation'], 1)
+
+        cleaned_inf_1, errs_inf_1 = validate_cow_payload({
+            'category': 'выбраковка',
+            'reason': 'Мастит',
+            'disposal_date': today_str,
+            'lactation': 1,
+        })
+        self.assertEqual(errs_inf_1, [])
+        self.assertEqual(cleaned_inf_1['age_group'], 'Коровы 1-й лактации (первотёлки)')
+
+        cleaned_inf_0, errs_inf_0 = validate_cow_payload({
+            'category': 'падёж',
+            'reason': 'Травма',
+            'disposal_date': today_str,
+            'lactation': 0,
+        })
+        self.assertEqual(errs_inf_0, [])
+        self.assertEqual(cleaned_inf_0['age_group'], 'Нетели (>18 мес.)')
+
+        # 21.2 Отклонение противоречивых сочетаний ПВГ, лактации и DIM
+        mismatches = [
+            {'age_group': 'Коровы 1-й лактации (первотёлки)', 'lactation': 3},
+            {'age_group': 'Коровы 1-й лактации (первотёлки)', 'lactation': 0},
+            {'age_group': 'Полновозрастные коровы (2+ лакт.)', 'lactation': 1},
+            {'age_group': 'Полновозрастные коровы (2+ лакт.)', 'lactation': 0},
+            {'age_group': 'Новотельные коровы (0–30 дн DIM)', 'lactation': 0},
+            {'age_group': 'Новотельные коровы (0–30 дн DIM)', 'lactation': 2, 'lactation_days': 45},
+            {'age_group': 'Сухостойные коровы', 'lactation': 0},
+            {'age_group': 'Телята (до 6 мес.)', 'lactation': 1},
+            {'age_group': 'Нетели (>18 мес.)', 'lactation': 2},
+            {'age_group': 'Нетели (>18 мес.)', 'lactation': 0, 'lactation_days': 10},
+        ]
+        for extra in mismatches:
+            payload = {
+                'category': 'выбраковка',
+                'reason': 'Мастит',
+                'disposal_date': today_str,
+                **extra,
+            }
+            _, errs = validate_cow_payload(payload)
+            self.assertTrue(len(errs) > 0, f"Ожидалась ошибка валидации для {extra}")
+
+        # 21.3 Проверка HTTP /add_cow, сохранения и UI-синхронизации на add_cow / edit_cow
+        self.login('farm1', 'Farm1Test#123')
+        res_add_get = self.client.get('/add_cow')
+        self.assertEqual(res_add_get.status_code, 200)
+        add_html = res_add_get.data.decode('utf-8')
+        self.assertIn('syncLactationValidity', add_html)
+        self.assertIn('id="lactationHint"', add_html)
+
+        csrf_add = self._extract_csrf(res_add_get.data)
+        res_bad_post = self.client.post('/add_cow', data={
+            'csrf_token': csrf_add,
+            'form_mode': 'cow',
+            'category': 'выбраковка',
+            'reason': 'Мастит',
+            'disposal_date': today_str,
+            'ear_tag': 'BYMISMATCH21',
+            'age_group': 'Коровы 1-й лактации (первотёлки)',
+            'lactation': '3',
+        }, follow_redirects=False)
+        self.assertEqual(res_bad_post.status_code, 200)
+        self.assertIn('номер лактации должен быть равен 1', res_bad_post.data.decode('utf-8'))
+
+        conn = get_db_connection()
+        self.assertIsNone(conn.execute("SELECT id FROM cows WHERE ear_tag = 'BYMISMATCH21'").fetchone())
+        conn.close()
+
+        csrf_add2 = self.get_csrf_token('/add_cow')
+        res_ok_post = self.client.post('/add_cow', data={
+            'csrf_token': csrf_add2,
+            'form_mode': 'cow',
+            'category': 'выбраковка',
+            'reason': 'Мастит',
+            'disposal_date': today_str,
+            'ear_tag': 'BYFIRST21',
+            'age_group': 'Коровы 1-й лактации (первотёлки)',
+            'lactation': '',
+        }, follow_redirects=False)
+        self.assertEqual(res_ok_post.status_code, 302)
+
+        conn = get_db_connection()
+        row = conn.execute("SELECT id, lactation FROM cows WHERE ear_tag = 'BYFIRST21'").fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row['lactation'], 1)
+        cow_pk = row['id']
+        conn.close()
+
+        res_edit_get = self.client.get(f'/edit_cow/{cow_pk}')
+        self.assertEqual(res_edit_get.status_code, 200)
+        edit_html = res_edit_get.data.decode('utf-8')
+        self.assertIn('syncLactationValidity', edit_html)
+        self.assertIn('id="lactationHint"', edit_html)
+
+        conn = get_db_connection()
+        conn.execute("DELETE FROM cows WHERE ear_tag = 'BYFIRST21'")
+        conn.commit()
+        conn.close()
+        self.logout()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
 
 
 

@@ -593,6 +593,8 @@ def _infer_age_group_from_import(rea_low, notes_low, lact):
     age_group = 'Полновозрастные коровы (2+ лакт.)'
     if lact == 1:
         age_group = 'Коровы 1-й лактации (первотёлки)'
+    elif lact == 0:
+        age_group = 'Нетели (>18 мес.)'
     if 'тел' in rea_low or 'диспепс' in rea_low:
         age_group = 'Телята (до 6 мес.)'
     elif 'нетел' in rea_low:
