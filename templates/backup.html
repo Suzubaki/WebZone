@@ -122,7 +122,7 @@
                             <tbody>
                                 {% for log in backup_logs %}
                                 <tr>
-                                    <td>{{ log.created_at }}</td>
+                                    <td>{{ log.created_at | local_dt('%d.%m.%Y %H:%M:%S') }}</td>
                                     <td><strong>{{ log.username }}</strong></td>
                                     <td><span class="badge bg-secondary">{{ log.action }}</span></td>
                                     <td>{{ log.details }}</td>

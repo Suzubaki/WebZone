@@ -1,7 +1,11 @@
 # config.py - Конфигурация приложения
 import os
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    ZoneInfo = None
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
@@ -73,6 +77,9 @@ class Config:
     # Максимальный размер обычной загрузки (16 MB) и загрузки резервной копии БД (50 MB)
     MAX_CONTENT_LENGTH = 16 * 1024 * 1024
     BACKUP_MAX_CONTENT_LENGTH = 50 * 1024 * 1024
+
+    # Часовой пояс приложения (Республика Беларусь, UTC+3)
+    APP_TIMEZONE = os.environ.get('APP_TIMEZONE', 'Europe/Minsk')
 
     # Организационные и справочные значения по умолчанию
     DEFAULT_ORG_NAME = 'ОАО «Новая Припять»'
@@ -341,3 +348,56 @@ class Config:
             if item['match'] in et_low:
                 return item['gestation'], item['weight']
         return cls.DEFAULT_STILLBORN_GESTATION, cls.DEFAULT_STILLBORN_WEIGHT
+
+
+def get_app_timezone():
+    """Возвращает объект часового пояса приложения (по умолчанию Europe/Minsk, UTC+3)."""
+    tz_name = getattr(Config, 'APP_TIMEZONE', 'Europe/Minsk') or 'Europe/Minsk'
+    if ZoneInfo is not None:
+        try:
+            return ZoneInfo(tz_name)
+        except Exception:
+            pass
+    return timezone(timedelta(hours=3))
+
+
+def now_local():
+    """Текущее время в часовом поясе РБ (Europe/Minsk, UTC+3)."""
+    return datetime.now(get_app_timezone())
+
+
+def today_local():
+    """Текущая календарная дата в часовом поясе РБ (Europe/Minsk)."""
+    return now_local().date()
+
+
+def format_local_dt(value, fmt='%d.%m.%Y %H:%M:%S'):
+    """
+    Конвертирует время из UTC (SQLite CURRENT_TIMESTAMP / ISO) в часовой пояс РБ (UTC+3).
+    """
+    if value is None:
+        return ''
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        raw = str(value).strip()
+        if not raw:
+            return ''
+        norm = raw[:-1] + '+00:00' if raw.endswith('Z') else raw
+        dt = None
+        try:
+            dt = datetime.fromisoformat(norm)
+        except ValueError:
+            for pattern in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M:%S.%f', '%Y-%m-%d %H:%M'):
+                try:
+                    dt = datetime.strptime(raw, pattern)
+                    break
+                except ValueError:
+                    continue
+        if dt is None:
+            return raw
+
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(get_app_timezone()).strftime(fmt)
+

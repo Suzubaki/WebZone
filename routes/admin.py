@@ -58,20 +58,48 @@ def manage_reasons():
 @admin_required
 def toggle_reason(reason_id):
     """Переключение активности причины выбытия"""
+    is_ajax = request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+
     def _tx_toggle(_conn, cursor):
         cursor.execute('SELECT * FROM disposal_reasons WHERE id = ?', (reason_id,))
         reason = cursor.fetchone()
         if not reason:
             return None
-        new_status = 0 if reason['is_active'] == 1 else 1
+        new_status = 0 if int(reason['is_active'] or 0) == 1 else 1
         cursor.execute('UPDATE disposal_reasons SET is_active = ? WHERE id = ?', (new_status, reason_id))
+        status_label = 'активирована' if new_status == 1 else 'деактивирована (скрыта)'
+        log_audit_event(
+            username=session.get('username'),
+            farm_name='Admin',
+            action='UPDATE_REASON',
+            entity_type='REASON',
+            details=f"Причина '{reason['name']}' ({reason['category']}) {status_label}",
+            user_id=session.get('user_id'),
+            ip_address=request.remote_addr,
+            cursor=cursor
+        )
         return reason['name'], new_status
 
     res = run_write_transaction(_tx_toggle)
-    if res:
-        name, new_status = res
-        status_text = 'активирована' if new_status == 1 else 'скрыта'
-        flash(f"Причина '{name}' {status_text}", 'info')
+    if not res:
+        if is_ajax:
+            return jsonify({'success': False, 'message': 'Причина не найдена'}), 404
+        flash('Причина не найдена', 'warning')
+        return redirect(url_for('admin.manage_reasons'))
+
+    name, new_status = res
+    status_text = 'активирована' if new_status == 1 else 'скрыта'
+    if is_ajax:
+        return jsonify({
+            'success': True,
+            'id': reason_id,
+            'name': name,
+            'is_active': new_status,
+            'status_label': 'Активна' if new_status == 1 else 'Неактивна',
+            'message': f"Причина '{name}' {status_text}"
+        })
+
+    flash(f"Причина '{name}' {status_text}", 'info')
     return redirect(url_for('admin.manage_reasons'))
 
 @admin_bp.route('/reasons/delete/<int:reason_id>', methods=['POST'])

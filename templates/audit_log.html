@@ -17,7 +17,7 @@
                     <table class="table table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th>Время</th>
+                                <th>Время (Минск)</th>
                                 <th>Пользователь</th>
                                 <th>Ферма</th>
                                 <th>Действие</th>
@@ -29,7 +29,7 @@
                         <tbody>
                             {% for l in logs %}
                             <tr>
-                                <td class="text-nowrap font-monospace small">{{ l.created_at }}</td>
+                                <td class="text-nowrap font-monospace small">{{ l.created_at | local_dt('%d.%m.%Y %H:%M:%S') }}</td>
                                 <td><strong>{{ l.username }}</strong></td>
                                 <td>{{ l.farm_name or '-' }}</td>
                                 <td>

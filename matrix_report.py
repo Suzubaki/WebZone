@@ -4,6 +4,7 @@ import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 from datetime import datetime
+from config import now_local
 from database import get_db_connection, get_reasons_for_category
 from domain import sanitize_spreadsheet_cell
 
@@ -71,7 +72,7 @@ def generate_matrix_excel_report(category, start_date=None, end_date=None, farm_
     ws['A2'].alignment = Alignment(horizontal='center', vertical='center')
     
     ws.merge_cells(f'A3:{end_col_letter}3')
-    ws['A3'] = f"Сформировано: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
+    ws['A3'] = f"Сформировано: {now_local().strftime('%d.%m.%Y %H:%M')}"
     ws['A3'].font = Font(name='Arial', size=9, color="6B7280")
     ws['A3'].alignment = Alignment(horizontal='center', vertical='center')
     

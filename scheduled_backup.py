@@ -13,7 +13,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from backup import create_db_backup_bytes
-from config import Config
+from config import Config, now_local
 from database import init_db, log_audit_event
 
 logger = logging.getLogger('cattle_app')
@@ -128,7 +128,7 @@ def run_scheduled_backup(backup_dir=None, period='weekly', monthly=None, keep=52
     target_dir = get_backup_dir(backup_dir)
     os.makedirs(target_dir, exist_ok=True)
 
-    now = datetime.now()
+    now = now_local().replace(tzinfo=None)
     if not force:
         existing = _find_existing_period_backup(target_dir, period, now)
         if existing:
@@ -208,7 +208,7 @@ def maybe_run_auto_backup(backup_dir=None, period='weekly', keep=52, force_check
 
         _last_check_by_target[cache_key] = time.time()
         try:
-            now_dt = datetime.now()
+            now_dt = now_local().replace(tzinfo=None)
             if _find_existing_period_backup(target_dir, period, now_dt):
                 return None
 

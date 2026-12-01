@@ -4,7 +4,7 @@ import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 from datetime import datetime
-from config import Config
+from config import Config, now_local
 from database import get_db_connection, get_setting
 from domain import sanitize_spreadsheet_cell
 
@@ -62,7 +62,7 @@ def generate_structured_excel_report(start_date, end_date, farm_name=None):
     
     org_name = get_setting('farm_org_name', Config.DEFAULT_ORG_NAME)
     ws.merge_cells('A2:E2')
-    ws['A2'] = f"{org_name} | Период: с {start_date} по {end_date} | Сформирован: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
+    ws['A2'] = f"{org_name} | Период: с {start_date} по {end_date} | Сформирован: {now_local().strftime('%d.%m.%Y %H:%M')}"
     ws['A2'].font = sub_font
     ws['A2'].alignment = Alignment(horizontal='center', vertical='center')
     

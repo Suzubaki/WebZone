@@ -10,7 +10,7 @@ from flask.sessions import SecureCookieSessionInterface
 from flask_wtf.csrf import CSRFError
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from config import Config
+from config import Config, format_local_dt, now_local
 from database import init_db, get_all_settings, run_write_transaction
 from auth import get_user_by_id
 from extensions import csrf
@@ -75,6 +75,7 @@ def configure_route_upload_limits():
 
 # Включаем CSRF-защиту Flask-WTF (управляется Config.WTF_CSRF_ENABLED = True)
 csrf.init_app(app)
+app.jinja_env.filters['local_dt'] = format_local_dt
 
 _app_init_lock = threading.Lock()
 _initialized_db_path = None
@@ -492,7 +493,7 @@ def override_url_for():
         safe_url_for=safe_url_for,
         org_name=org_name,
         org_unp=org_unp,
-        current_year=datetime.now().year
+        current_year=now_local().year
     )
 
 

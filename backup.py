@@ -10,7 +10,7 @@ try:
     import fcntl
 except ImportError:
     fcntl = None
-from config import Config
+from config import Config, now_local
 from database import (
     _write_lock,
     log_audit_event,
@@ -73,7 +73,7 @@ def create_db_backup_bytes():
     if not os.path.exists(source_db_path):
         init_db()
 
-    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    timestamp = now_local().strftime('%Y%m%d_%H%M%S')
     filename = f"agro_backup_RB_{timestamp}.sqlite"
 
     db_dir = os.path.dirname(source_db_path) or '.'

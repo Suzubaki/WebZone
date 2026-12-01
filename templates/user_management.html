@@ -39,7 +39,7 @@
                                     {% endif %}
                                 </td>
                                 <td>{{ user.farm_name or '-' }}</td>
-                                <td>{{ user.created_at }}</td>
+                                <td>{{ user.created_at | local_dt('%d.%m.%Y %H:%M') }}</td>
                                 <td>
                                     <div class="btn-group btn-group-sm" role="group">
                                         <a href="{{ url_for('edit_user', user_id=user.id) }}" class="btn btn-outline-primary">

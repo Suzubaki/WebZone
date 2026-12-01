@@ -6,7 +6,7 @@ import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 from datetime import datetime
-from config import Config
+from config import Config, format_local_dt
 from database import get_db_connection, get_setting
 from domain import format_lactation_or_age, sanitize_spreadsheet_cell
 
@@ -56,7 +56,7 @@ def generate_csv_report(start_date, end_date, farm_name=None):
             format_lactation_or_age(row['lactation'], row['age_group']),
             row['weight'] if row['weight'] is not None else '-',
             row['notes'] or '-',
-            row['created_at']
+            format_local_dt(row['created_at'], '%d.%m.%Y %H:%M:%S')
         ]])
         
     output.seek(0)

@@ -53,7 +53,7 @@
                         </thead>
                         <tbody>
                             {% for r in reasons %}
-                            <tr>
+                            <tr data-reason-id="{{ r.id }}" class="{% if r.is_active != 1 %}table-light text-muted{% endif %}">
                                 <td>
                                     {% if r.category == 'падёж' %}
                                         <span class="badge bg-danger">Падёж</span>
@@ -65,16 +65,21 @@
                                 </td>
                                 <td><strong>{{ r.name }}</strong></td>
                                 <td>
-                                    {% if r.is_active == 1 %}
-                                        <span class="badge bg-success-subtle text-success border border-success">Активна</span>
-                                    {% else %}
-                                        <span class="badge bg-secondary-subtle text-secondary border border-secondary">Скрыта</span>
-                                    {% endif %}
-                                </td>
-                                <td class="text-end">
-                                    <form method="POST" action="{{ url_for('toggle_reason', reason_id=r.id) }}" class="d-inline">
+                                    <form method="POST" action="{{ url_for('toggle_reason', reason_id=r.id) }}" class="d-inline toggle-reason-form">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                        <button type="submit" class="btn btn-sm btn-outline-secondary" title="Скрыть / Включить">
+                                        <button type="submit"
+                                                class="btn btn-sm btn-status-toggle {% if r.is_active == 1 %}btn-outline-success{% else %}btn-outline-secondary{% endif %}"
+                                                title="Нажмите, чтобы переключить активность причины">
+                                            <i class="bi {% if r.is_active == 1 %}bi-check-circle-fill{% else %}bi-slash-circle{% endif %} me-1"></i><span class="status-label">{% if r.is_active == 1 %}Активна{% else %}Неактивна{% endif %}</span>
+                                        </button>
+                                    </form>
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    <form method="POST" action="{{ url_for('toggle_reason', reason_id=r.id) }}" class="d-inline toggle-reason-form">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <button type="submit"
+                                                class="btn btn-sm btn-outline-secondary btn-eye-toggle"
+                                                title="{% if r.is_active == 1 %}Скрыть причину{% else %}Включить причину{% endif %}">
                                             <i class="bi {% if r.is_active == 1 %}bi-eye-slash{% else %}bi-eye{% endif %}"></i>
                                         </button>
                                     </form>
@@ -129,6 +134,51 @@ $(document).ready(function() {
 
     $('#confirmDeleteReasonBtn').click(function() {
         if (pendingReasonForm) pendingReasonForm.trigger('submit');
+    });
+
+    $(document).on('submit', '.toggle-reason-form', function(e) {
+        e.preventDefault();
+        const $form = $(this);
+        const $row = $form.closest('tr');
+        const $buttons = $row.find('.toggle-reason-form button');
+        if ($buttons.prop('disabled')) return;
+        $buttons.prop('disabled', true);
+
+        $.ajax({
+            url: $form.attr('action'),
+            method: 'POST',
+            data: $form.serialize(),
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            success: function(resp) {
+                if (!resp || !resp.success) {
+                    window.location.reload();
+                    return;
+                }
+                const active = Number(resp.is_active) === 1;
+                $row.toggleClass('table-light text-muted', !active);
+
+                const $statusBtn = $row.find('.btn-status-toggle');
+                $statusBtn
+                    .toggleClass('btn-outline-success', active)
+                    .toggleClass('btn-outline-secondary', !active);
+                $statusBtn.find('i')
+                    .toggleClass('bi-check-circle-fill', active)
+                    .toggleClass('bi-slash-circle', !active);
+                $statusBtn.find('.status-label').text(active ? 'Активна' : 'Неактивна');
+
+                const $eyeBtn = $row.find('.btn-eye-toggle');
+                $eyeBtn.attr('title', active ? 'Скрыть причину' : 'Включить причину');
+                $eyeBtn.find('i')
+                    .toggleClass('bi-eye-slash', active)
+                    .toggleClass('bi-eye', !active);
+            },
+            error: function() {
+                $form.off('submit').trigger('submit');
+            },
+            complete: function() {
+                $buttons.prop('disabled', false);
+            }
+        });
     });
 });
 </script>

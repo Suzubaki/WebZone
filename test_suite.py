@@ -1884,9 +1884,96 @@ class CattleSystemTestCase(unittest.TestCase):
         conn.close()
         self.logout()
 
+    # 22. ПЕРЕКЛЮЧЕНИЕ АКТИВНОСТИ ПРИЧИНЫ ВЫБЫТИЯ (КНОПКА АКТИВНА / НЕАКТИВНА + AJAX И POST)
+    def test_22_reason_status_toggle_button(self):
+        self.login('admin', 'AdminTest#123')
+        res_get = self.client.get('/reasons')
+        self.assertEqual(res_get.status_code, 200)
+        html = res_get.data.decode('utf-8')
+        self.assertIn('btn-status-toggle', html)
+        self.assertIn('toggle-reason-form', html)
+
+        conn = get_db_connection()
+        reason_row = conn.execute(
+            "SELECT id, category, name, is_active FROM disposal_reasons WHERE is_active = 1 LIMIT 1"
+        ).fetchone()
+        conn.close()
+        self.assertIsNotNone(reason_row)
+        rid = reason_row['id']
+        r_cat = reason_row['category']
+        r_name = reason_row['name']
+
+        # 22.1 AJAX-переключение (1 -> 0) возвращает JSON и исключает причину из /get_reasons/<cat>
+        csrf_tok = self._extract_csrf(res_get.data)
+        res_ajax = self.client.post(
+            f'/reasons/toggle/{rid}',
+            data={'csrf_token': csrf_tok},
+            headers={'X-Requested-With': 'XMLHttpRequest'}
+        )
+        self.assertEqual(res_ajax.status_code, 200)
+        ajax_json = res_ajax.get_json()
+        self.assertTrue(ajax_json['success'])
+        self.assertEqual(ajax_json['is_active'], 0)
+        self.assertEqual(ajax_json['status_label'], 'Неактивна')
+
+        from urllib.parse import quote
+        res_api = self.client.get(f'/get_reasons/{quote(r_cat)}')
+        self.assertEqual(res_api.status_code, 200)
+        self.assertNotIn(r_name, res_api.get_json())
+
+        # 22.2 Обычный POST-переключатель (0 -> 1) возвращает редирект и восстанавливает причину
+        res_post = self.client.post(
+            f'/reasons/toggle/{rid}',
+            data={'csrf_token': csrf_tok},
+            follow_redirects=True
+        )
+        self.assertEqual(res_post.status_code, 200)
+        res_api_restored = self.client.get(f'/get_reasons/{quote(r_cat)}')
+        self.assertIn(r_name, res_api_restored.get_json())
+
+        conn = get_db_connection()
+        audit_cnt = conn.execute("SELECT COUNT(*) FROM audit_logs WHERE action = 'UPDATE_REASON'").fetchone()[0]
+        conn.close()
+        self.assertGreaterEqual(audit_cnt, 2)
+        self.logout()
+
+    # 23. ОТОБРАЖЕНИЕ ВРЕМЕНИ В ЧАСОВОМ ПОЯСЕ РБ (EUROPE/MINSK, UTC+3)
+    def test_23_belarus_timezone_audit_and_dates(self):
+        from config import format_local_dt
+
+        self.assertEqual(format_local_dt('2026-12-01 07:15:30'), '01.12.2026 10:15:30')
+        self.assertEqual(format_local_dt('2026-12-01T22:30:00Z'), '02.12.2026 01:30:00')
+
+        conn = get_db_connection()
+        conn.execute(
+            "INSERT INTO audit_logs (username, farm_name, action, entity_type, details, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            ('tz_tester', 'Admin', 'BACKUP', 'SETTINGS', 'Тест часового пояса РБ', '2099-12-01 07:15:30')
+        )
+        conn.commit()
+        conn.close()
+
+        self.login('admin', 'AdminTest#123')
+        res_audit = self.client.get('/audit_log')
+        self.assertEqual(res_audit.status_code, 200)
+        audit_html = res_audit.data.decode('utf-8')
+        self.assertIn('Время (Минск)', audit_html)
+        self.assertIn('01.12.2099 10:15:30', audit_html)
+
+        res_backup = self.client.get('/backup')
+        self.assertEqual(res_backup.status_code, 200)
+        self.assertIn('01.12.2099 10:15:30', res_backup.data.decode('utf-8'))
+
+        conn = get_db_connection()
+        conn.execute("DELETE FROM audit_logs WHERE username = 'tz_tester'")
+        conn.commit()
+        conn.close()
+        self.logout()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
 
 
 
