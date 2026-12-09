@@ -28,14 +28,16 @@
     box-shadow: 0 4px 10px rgba(220, 53, 69, 0.25);
 }
 #addCowCardBtn {
-    width: 42px;
-    height: 42px;
+    width: 40px;
+    height: 40px;
+    background-color: #ffffff;
     transition: transform 0.16s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 #addCowCardBtn:hover {
     transform: scale(1.08);
     background-color: #0d6efd;
-    color: #ffffff;
+    border-color: #0d6efd !important;
+    color: #ffffff !important;
     box-shadow: 0 6px 14px rgba(13, 110, 253, 0.25);
 }
 .cow-entry-card.card-has-error {
@@ -217,16 +219,17 @@
                     </div>
 
                     <!-- Плюсик «добавить ещё карточку» прямо в месте появления следующей карточки -->
-                    <div class="d-flex align-items-center justify-content-center my-3 position-relative" id="addCowCardZone">
-                        <div class="border-top w-100 position-absolute top-50 start-0"></div>
-                        <div class="position-relative bg-body px-3 d-inline-flex align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-3 my-3" id="addCowCardZone">
+                        <div class="flex-grow-1 border-top" style="border-color: #cbd5e1 !important;"></div>
+                        <div class="d-inline-flex align-items-center gap-2">
                             <button type="button" id="addCowCardBtn"
-                                    class="btn btn-light border border-primary text-primary rounded-circle shadow-sm d-inline-flex align-items-center justify-content-center"
+                                    class="btn border border-primary text-primary rounded-circle shadow-sm d-inline-flex align-items-center justify-content-center"
                                     title="Добавить ещё одну карточку коровы">
                                 <i class="bi bi-plus-lg fs-5"></i>
                             </button>
                             <span class="small text-muted fw-semibold cow-add-more-label" style="cursor: pointer;">Ещё карточка</span>
                         </div>
+                        <div class="flex-grow-1 border-top" style="border-color: #cbd5e1 !important;"></div>
                     </div>
 
                     <!-- Общая панель отправки -->
