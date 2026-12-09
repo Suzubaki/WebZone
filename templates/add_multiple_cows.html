@@ -1,41 +1,753 @@
 {% extends "base.html" %}
 
-{% block title %}Добавление нескольких коров - {{ org_name }}{% endblock %}
+{% block title %}Массовое добавление карточек выбытия - {{ org_name }}{% endblock %}
+
+{% block extra_css %}
+<style>
+#entry-mode-tabs .nav-link {
+    transition: all 0.18s ease;
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+}
+#entry-mode-tabs #mode-cow-link {
+    color: #0d6efd !important;
+}
+#entry-mode-tabs #mode-cow-link:hover {
+    background-color: #0d6efd !important;
+    border-color: #0d6efd !important;
+    color: #ffffff !important;
+}
+#entry-mode-tabs #mode-bulk-tab.active {
+    background-color: #198754 !important;
+    border-color: #198754 !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 10px rgba(25, 135, 84, 0.25);
+}
+#entry-mode-tabs #mode-stillborn-link {
+    color: #dc3545 !important;
+}
+#entry-mode-tabs #mode-stillborn-link:hover {
+    background-color: #dc3545 !important;
+    border-color: #dc3545 !important;
+    color: #ffffff !important;
+}
+.bulk-table th {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+.bulk-row td {
+    vertical-align: top;
+    padding-top: 0.6rem;
+    padding-bottom: 0.6rem;
+}
+.bulk-row.row-has-error {
+    background-color: #fff5f5 !important;
+}
+.bulk-row-error {
+    font-size: 0.78rem;
+}
+</style>
+{% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
-    <div class="col-md-8">
-        <div class="card">
-            <div class="card-header bg-primary text-white">
-                <h4 class="mb-0"><i class="bi bi-plus-square"></i> Добавление нескольких коров</h4>
-            </div>
-            <div class="card-body">
-                <form method="POST" action="{{ url_for('add_multiple_cows') }}">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <div class="mb-3">
-                        <label class="form-label">Ферма</label>
-                        <input type="text" class="form-control" value="{{ farm_name }}" disabled>
-                    </div>
-                    
-                    <div class="mb-3">
-                        <label for="cows_data" class="form-label">Данные в формате JSON</label>
-                        <textarea class="form-control" id="cows_data" name="cows_data" rows="8" placeholder='[
-  {"category": "падёж", "reason": "Острая тимпания рубца", "disposal_date": "{{ current_year }}-01-15", "is_pregnant": 1, "gestation_days": 180},
-  {"category": "выбраковка", "reason": "Агалактия (потеря молочной продуктивности)", "disposal_date": "{{ current_year }}-01-15", "is_pregnant": 0}
-]' required>{{ raw_cows_data or '' }}</textarea>
-                    </div>
-                    
-                    <div class="d-grid gap-2 d-md-flex justify-content-md-end">
-                        <a href="{{ url_for('dashboard') }}" class="btn btn-secondary me-2">
-                            <i class="bi bi-arrow-left"></i> Назад
-                        </a>
-                        <button type="submit" class="btn btn-primary">
-                            <i class="bi bi-save"></i> Импортировать
-                        </button>
-                    </div>
-                </form>
+    <div class="col-12">
+
+        <!-- Переключатель режима -->
+        <div class="card border-0 shadow-sm mb-4 rounded-4 overflow-hidden">
+            <div class="card-body p-2 bg-light">
+                <div class="nav nav-pills nav-justified gap-2" id="entry-mode-tabs">
+                    <a class="nav-link rounded-3 py-2.5 fw-semibold d-flex align-items-center justify-content-center gap-2 text-decoration-none" id="mode-cow-link" href="{{ url_for('add_cow') }}">
+                        <i class="bi bi-card-checklist fs-5"></i>
+                        <span>Одна карточка выбытия</span>
+                    </a>
+                    <span class="nav-link active rounded-3 py-2.5 fw-semibold d-flex align-items-center justify-content-center gap-2" id="mode-bulk-tab">
+                        <i class="bi bi-table fs-5"></i>
+                        <span>Массовое добавление (список)</span>
+                    </span>
+                    <a class="nav-link rounded-3 py-2.5 fw-semibold d-flex align-items-center justify-content-center gap-2 text-decoration-none" id="mode-stillborn-link" href="{{ url_for('stillborn.add_stillborn') }}">
+                        <i class="bi bi-heartbreak-fill fs-5"></i>
+                        <span>Мертворождение / аборт</span>
+                    </a>
+                </div>
             </div>
         </div>
+
+        <div class="card border-0 shadow-sm rounded-4">
+            <div class="card-header bg-primary bg-gradient text-white py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2 rounded-top-4 border-0">
+                <div>
+                    <h5 class="mb-0 fw-bold"><i class="bi bi-table me-2"></i>Массовое добавление карточек выбытия (ф. 209-АПК / AITS)</h5>
+                    <small class="opacity-75">Быстрый ввод сразу нескольких коров, телят или молодняка за один раз</small>
+                </div>
+                <span class="badge bg-white text-primary px-3 py-2 rounded-pill fw-semibold shadow-sm">Ферма: {{ farm_name }}</span>
+            </div>
+
+            <div class="card-body p-3 p-lg-4">
+                <!-- Уведомление о результате сохранения -->
+                <div id="bulkResultAlert" class="alert d-none mb-3" role="alert"></div>
+
+                <!-- Панель общего шаблона (для ускорения ввода однотипных записей) -->
+                <div class="bg-light border rounded-3 p-3 mb-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <span class="text-uppercase text-muted fw-bold" style="font-size: 0.74rem; letter-spacing: 0.8px;">
+                            <i class="bi bi-lightning-charge-fill text-primary me-1"></i> Общие значения для новых строк (необязательно)
+                        </span>
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" id="applyTemplateAllBtn">
+                                <i class="bi bi-check2-all me-1"></i>Применить ко всем строкам
+                            </button>
+                        </div>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-2">
+                            <label for="tpl_date" class="form-label small fw-semibold mb-1">Дата события</label>
+                            <input type="date" class="form-control form-control-sm" id="tpl_date" value="{{ today }}" max="{{ today }}">
+                        </div>
+                        <div class="col-md-2">
+                            <label for="tpl_category" class="form-label small fw-semibold mb-1">Вид выбытия</label>
+                            <select class="form-select form-select-sm" id="tpl_category">
+                                <option value="">— Не задано —</option>
+                                <option value="падёж">Падёж</option>
+                                <option value="выбраковка">Выбраковка</option>
+                                <option value="санитарный">Санитарный брак</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label for="tpl_reason" class="form-label small fw-semibold mb-1">Причина / Диагноз</label>
+                            <select class="form-select form-select-sm" id="tpl_reason" disabled>
+                                <option value="">Сначала выберите вид...</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label for="tpl_age_group" class="form-label small fw-semibold mb-1">Половозрастная группа (ПВГ)</label>
+                            <select class="form-select form-select-sm" id="tpl_age_group">
+                                {% for ag in age_groups %}
+                                <option value="{{ ag }}" {% if ag == 'Полновозрастные коровы (2+ лакт.)' %}selected{% endif %}>{{ ag }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label for="tpl_breed" class="form-label small fw-semibold mb-1">Порода</label>
+                            <select class="form-select form-select-sm" id="tpl_breed">
+                                {% for b in breeds %}
+                                <option value="{{ b }}" {% if b == default_breed %}selected{% endif %}>{{ b }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Панель управления строками -->
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <button type="button" class="btn btn-success btn-sm fw-semibold" id="addRowBtn">
+                            <i class="bi bi-plus-lg me-1"></i>Добавить строку
+                        </button>
+                        <button type="button" class="btn btn-outline-success btn-sm fw-semibold" id="addFiveRowsBtn">
+                            <i class="bi bi-plus-square-dotted me-1"></i>+5 строк
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="clearRowsBtn">
+                            <i class="bi bi-arrow-counterclockwise me-1"></i>Очистить список
+                        </button>
+                    </div>
+                    <div class="text-muted small fw-semibold">
+                        Строк в таблице: <span class="badge bg-primary" id="bulkRowCount">0</span>
+                    </div>
+                </div>
+
+                <!-- Таблица карточек выбытия -->
+                <div class="table-responsive border rounded-3 mb-4">
+                    <table class="table table-hover align-top mb-0 bulk-table" id="bulkRowsTable">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="text-center" style="width: 42px;">№</th>
+                                <th style="min-width: 145px;">Вид выбытия *</th>
+                                <th style="min-width: 240px;">Причина / Диагноз *</th>
+                                <th style="min-width: 138px;">Дата *</th>
+                                <th style="min-width: 140px;">Бирка AITS</th>
+                                <th style="min-width: 225px;">ПВГ / Порода</th>
+                                <th style="min-width: 155px;">Лакт. № / DIM</th>
+                                <th style="min-width: 130px;">Масса / Удой (кг)</th>
+                                <th style="min-width: 145px;">Стельность</th>
+                                <th style="min-width: 190px;">Примечание</th>
+                                <th class="text-end" style="width: 86px;">Действия</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bulkRowsBody"></tbody>
+                    </table>
+                </div>
+
+                <!-- Кнопки отправки -->
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-3 border-top">
+                    <a href="{{ url_for('view_cows') }}" class="btn btn-outline-secondary px-4 rounded-3">
+                        <i class="bi bi-arrow-left me-1"></i> В журнал коров
+                    </a>
+                    <button type="button" class="btn btn-primary px-5 rounded-3 fw-bold" id="saveBulkBtn">
+                        <i class="bi bi-check-circle-fill me-2"></i> Сохранить все карточки (<span id="saveBulkCount">0</span>)
+                    </button>
+                </div>
+
+                <!-- Резервный режим ввода JSON для технических пользователей -->
+                <details class="mt-4">
+                    <summary class="small text-muted fw-semibold" style="cursor: pointer;">
+                        <i class="bi bi-code-slash me-1"></i> Продвинутый режим: загрузка массивом JSON
+                    </summary>
+                    <form method="POST" action="{{ url_for('add_multiple_cows') }}" class="mt-3 p-3 bg-light rounded-3 border">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <label for="cows_data" class="form-label small fw-semibold">Данные в формате JSON</label>
+                        <textarea class="form-control form-control-sm font-monospace mb-2" id="cows_data" name="cows_data" rows="5" placeholder='[{"category": "выбраковка", "reason": "Мастит хронический (атрофия долей)", "disposal_date": "{{ today }}", "age_group": "Полновозрастные коровы (2+ лакт.)", "lactation": 3}]' required>{{ raw_cows_data or '' }}</textarea>
+                        <div class="text-end">
+                            <button type="submit" class="btn btn-sm btn-outline-primary">
+                                <i class="bi bi-upload me-1"></i> Загрузить JSON
+                            </button>
+                        </div>
+                    </form>
+                </details>
+            </div>
+        </div>
+
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+$(document).ready(function() {
+    var AGE_GROUPS = {{ age_groups | tojson }};
+    var BREEDS = {{ breeds | tojson }};
+    var DEFAULT_BREED = {{ default_breed | tojson }};
+    var TODAY_STR = {{ today | tojson }};
+    var BULK_ENDPOINT = {{ url_for('add_multiple_cows') | tojson }};
+    var COWS_LIST_URL = {{ url_for('view_cows') | tojson }};
+
+    var reasonsCache = {};
+    var reasonRequests = {};
+
+    function fetchReasonsForCategory(category) {
+        if (!category) return $.Deferred().resolve([]).promise();
+        if (reasonsCache[category]) {
+            return $.Deferred().resolve(reasonsCache[category]).promise();
+        }
+        if (reasonRequests[category]) {
+            return reasonRequests[category];
+        }
+        var req = $.getJSON('/get_reasons/' + encodeURIComponent(category))
+            .then(function(data) {
+                var list = Array.isArray(data) ? data : [];
+                reasonsCache[category] = list;
+                return list;
+            })
+            .always(function() {
+                delete reasonRequests[category];
+            });
+        reasonRequests[category] = req;
+        return req;
+    }
+
+    function populateReasonSelect($select, category, selectedReason) {
+        if (!category) {
+            $select.empty().append($('<option>', { value: '', text: 'Сначала выберите вид...' })).prop('disabled', true);
+            return;
+        }
+        $select.prop('disabled', true).empty().append($('<option>', { value: '', text: 'Загрузка...' }));
+        fetchReasonsForCategory(category).done(function(list) {
+            $select.empty().append($('<option>', { value: '', text: 'Выберите причину...' }));
+            for (var i = 0; i < list.length; i++) {
+                var rName = list[i];
+                var $opt = $('<option>', { value: rName, text: rName });
+                if (selectedReason && selectedReason === rName) {
+                    $opt.prop('selected', true);
+                }
+                $select.append($opt);
+            }
+            $select.prop('disabled', false);
+        }).fail(function() {
+            $select.empty().append($('<option>', { value: '', text: 'Ошибка загрузки' })).prop('disabled', false);
+        });
+    }
+
+    function buildSelectOptions($select, items, selectedVal) {
+        $select.empty();
+        for (var i = 0; i < items.length; i++) {
+            var $opt = $('<option>', { value: items[i], text: items[i] });
+            if (items[i] === selectedVal) $opt.prop('selected', true);
+            $select.append($opt);
+        }
+    }
+
+    function syncRowLactationAndPwg($row, opts) {
+        opts = opts || {};
+        var ag = ($row.find('.row-age-group').val() || '');
+        var grp = ag.toLowerCase();
+        var $lact = $row.find('.row-lactation');
+        var $dim = $row.find('.row-dim');
+        var $hint = $row.find('.row-lact-hint');
+        var lactEl = $lact.get(0);
+        var dimEl = $dim.get(0);
+        if (lactEl) lactEl.setCustomValidity('');
+        if (dimEl) dimEl.setCustomValidity('');
+
+        if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1 || grp.indexOf('нетел') !== -1) {
+            $lact.prop('readonly', true).addClass('bg-light').attr({ min: 0, max: 20, placeholder: '0' }).val('0');
+            $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('');
+            $hint.text('Нелактирующая (0)').removeClass('text-danger text-primary').addClass('text-muted');
+            if (opts.fromGroupChange && grp.indexOf('нетел') !== -1) {
+                $row.find('.row-pregnant').prop('checked', true);
+                if (!$row.find('.row-gestation').val()) $row.find('.row-gestation').val(180);
+            }
+            return;
+        }
+
+        if (grp.indexOf('сухосто') !== -1) {
+            $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('0');
+            $lact.prop('readonly', false).removeClass('bg-light').attr({ min: 1, max: 20, placeholder: '1..15' });
+            if (opts.fromGroupChange) {
+                if (($lact.val() || '').trim() === '0') $lact.val('');
+                $row.find('.row-pregnant').prop('checked', true);
+                if (!$row.find('.row-gestation').val()) $row.find('.row-gestation').val(210);
+            }
+        } else {
+            $dim.prop('readonly', false).removeClass('bg-light');
+            $lact.prop('readonly', false).removeClass('bg-light');
+            if (grp.indexOf('первот') !== -1 || grp.indexOf('1-й лакт') !== -1) {
+                $dim.attr('max', 1500);
+                $lact.attr({ min: 1, max: 20, placeholder: '1' });
+                if (opts.fromGroupChange) $lact.val('1');
+            } else if (grp.indexOf('полновозраст') !== -1 || grp.indexOf('2+ лакт') !== -1) {
+                $dim.attr('max', 1500);
+                $lact.attr({ min: 2, max: 20, placeholder: '2..15' });
+                if (opts.fromGroupChange) {
+                    var curL = parseInt(($lact.val() || '').trim(), 10);
+                    if (!isNaN(curL) && curL < 2) $lact.val('');
+                }
+            } else if (grp.indexOf('новотел') !== -1) {
+                $dim.attr('max', 30);
+                $lact.attr({ min: 1, max: 20, placeholder: '1..15' });
+                if (opts.fromGroupChange && ($lact.val() || '').trim() === '0') $lact.val('');
+            } else {
+                $dim.attr('max', 1500);
+                $lact.attr({ min: 0, max: 20, placeholder: '0..15' });
+            }
+        }
+
+        var lactRaw = ($lact.val() || '').trim();
+        var lactVal = lactRaw === '' ? null : parseInt(lactRaw, 10);
+        var dimRaw = ($dim.val() || '').trim();
+        var dimVal = dimRaw === '' ? null : parseInt(dimRaw, 10);
+
+        if (grp.indexOf('первот') !== -1 || grp.indexOf('1-й лакт') !== -1) {
+            if (lactVal !== null && lactVal !== 1) {
+                if (lactEl) lactEl.setCustomValidity('Для первотёлок лактация = 1.');
+                $hint.text('Для первотёлок = 1').removeClass('text-muted text-primary').addClass('text-danger');
+            } else {
+                $hint.text(opts.autoMsg || 'Лактация = 1').removeClass('text-danger').toggleClass('text-primary', Boolean(opts.autoMsg)).toggleClass('text-muted', !opts.autoMsg);
+            }
+        } else if (grp.indexOf('полновозраст') !== -1 || grp.indexOf('2+ лакт') !== -1) {
+            if (lactVal !== null && lactVal < 2) {
+                if (lactEl) lactEl.setCustomValidity('Укажите лактацию ≥ 2.');
+                $hint.text('Лактация ≥ 2').removeClass('text-muted text-primary').addClass('text-danger');
+            } else {
+                $hint.text(opts.autoMsg || '2+ лакт.').removeClass('text-danger').toggleClass('text-primary', Boolean(opts.autoMsg)).toggleClass('text-muted', !opts.autoMsg);
+            }
+        } else if (grp.indexOf('новотел') !== -1) {
+            if (lactVal !== null && lactVal < 1) {
+                if (lactEl) lactEl.setCustomValidity('Укажите лактацию ≥ 1.');
+                $hint.text('Лакт. ≥ 1').removeClass('text-muted text-primary').addClass('text-danger');
+            } else if (dimVal !== null && dimVal > 30) {
+                if (dimEl) dimEl.setCustomValidity('DIM ≤ 30.');
+                $hint.text('DIM до 30 дн.').removeClass('text-muted text-primary').addClass('text-danger');
+            } else {
+                $hint.text('DIM 0–30 дн.').removeClass('text-danger text-primary').addClass('text-muted');
+            }
+        } else if (grp.indexOf('сухосто') !== -1) {
+            if (lactVal !== null && lactVal < 1) {
+                if (lactEl) lactEl.setCustomValidity('Укажите лактацию ≥ 1.');
+                $hint.text('Лакт. ≥ 1').removeClass('text-muted text-primary').addClass('text-danger');
+            } else {
+                $hint.text('Сухостой (DIM=0)').removeClass('text-danger text-primary').addClass('text-muted');
+            }
+        } else {
+            $hint.text('');
+        }
+    }
+
+    function updateRowNumbers() {
+        var $rows = $('#bulkRowsBody tr.bulk-row');
+        $rows.each(function(idx) {
+            $(this).find('.row-num-badge').text(idx + 1);
+        });
+        $('#bulkRowCount').text($rows.length);
+        $('#saveBulkCount').text($rows.length);
+    }
+
+    function clearRowError($row) {
+        $row.removeClass('row-has-error');
+        $row.find('.bulk-row-error').addClass('d-none').text('');
+    }
+
+    function setRowError($row, msg) {
+        $row.addClass('row-has-error');
+        $row.find('.bulk-row-error').removeClass('d-none').text(msg);
+    }
+
+    function createRow(prefill) {
+        prefill = prefill || {};
+        var cat = prefill.category !== undefined ? prefill.category : ($('#tpl_category').val() || '');
+        var reason = prefill.reason !== undefined ? prefill.reason : ($('#tpl_reason').val() || '');
+        var dispDate = prefill.disposal_date || $('#tpl_date').val() || TODAY_STR;
+        var ageGroup = prefill.age_group || $('#tpl_age_group').val() || 'Полновозрастные коровы (2+ лакт.)';
+        var breed = prefill.breed || $('#tpl_breed').val() || DEFAULT_BREED;
+
+        var $tr = $('<tr class="bulk-row">');
+
+        // 1. Номер
+        var $tdNum = $('<td class="text-center">').append(
+            $('<span class="badge bg-secondary row-num-badge">1</span>')
+        );
+
+        // 2. Категория
+        var $catSel = $('<select class="form-select form-select-sm row-category">');
+        $catSel.append('<option value="">Выберите...</option>');
+        $catSel.append('<option value="падёж">Падёж</option>');
+        $catSel.append('<option value="выбраковка">Выбраковка</option>');
+        $catSel.append('<option value="санитарный">Санбрак</option>');
+        $catSel.val(cat);
+        var $tdCat = $('<td>').append($catSel);
+
+        // 3. Причина + блок ошибки строки
+        var $reaSel = $('<select class="form-select form-select-sm row-reason">');
+        var $errBox = $('<div class="bulk-row-error text-danger fw-semibold mt-1 d-none"></div>');
+        var $tdRea = $('<td>').append($reaSel, $errBox);
+
+        // 4. Дата
+        var $dateInp = $('<input type="date" class="form-control form-control-sm row-date">').attr('max', TODAY_STR).val(dispDate);
+        var $tdDate = $('<td>').append($dateInp);
+
+        // 5. Бирка
+        var $tagInp = $('<input type="text" class="form-control form-control-sm row-ear-tag" placeholder="BY 04 ...">').val(prefill.ear_tag || '');
+        var $tdTag = $('<td>').append($tagInp);
+
+        // 6. ПВГ / Порода
+        var $agSel = $('<select class="form-select form-select-sm row-age-group mb-1">');
+        buildSelectOptions($agSel, AGE_GROUPS, ageGroup);
+        var $brSel = $('<select class="form-select form-select-sm row-breed">');
+        buildSelectOptions($brSel, BREEDS, breed);
+        var $tdGroup = $('<td>').append($agSel, $brSel);
+
+        // 7. Лактация / DIM
+        var $lactGrp = $('<div class="input-group input-group-sm mb-1">').append(
+            $('<input type="number" class="form-control row-lactation" min="0" max="20" placeholder="Лакт.">').val(prefill.lactation !== undefined && prefill.lactation !== null ? prefill.lactation : ''),
+            $('<input type="number" class="form-control row-dim" min="0" max="1500" placeholder="DIM">').val(prefill.lactation_days !== undefined && prefill.lactation_days !== null ? prefill.lactation_days : '')
+        );
+        var $lactHint = $('<div class="row-lact-hint small text-muted" style="font-size: 0.72rem;"></div>');
+        var $tdLact = $('<td>').append($lactGrp, $lactHint);
+
+        // 8. Масса / Удой
+        var $metricsGrp = $('<div class="d-flex flex-column gap-1">').append(
+            $('<input type="number" step="0.1" min="0" class="form-control form-control-sm row-weight" placeholder="Масса, кг">').val(prefill.weight !== undefined && prefill.weight !== null ? prefill.weight : ''),
+            $('<input type="number" step="1" min="0" class="form-control form-control-sm row-milk" placeholder="Удой, кг">').val(prefill.milk_yield !== undefined && prefill.milk_yield !== null ? prefill.milk_yield : '')
+        );
+        var $tdMetrics = $('<td>').append($metricsGrp);
+
+        // 9. Стельность
+        var isPreg = Boolean(prefill.is_pregnant);
+        var $pregChk = $('<input type="checkbox" class="form-check-input row-pregnant">').prop('checked', isPreg);
+        var $gestInp = $('<input type="number" min="0" max="320" class="form-control form-control-sm row-gestation" placeholder="Дн.">').val(prefill.gestation_days || '');
+        var $pregWrap = $('<div class="d-flex align-items-center gap-2">').append(
+            $('<label class="form-check form-switch mb-0 small d-flex align-items-center gap-1">').append($pregChk, $('<span>Стельн.</span>')),
+            $gestInp
+        );
+        var $tdPreg = $('<td>').append($pregWrap);
+
+        // 10. Примечание
+        var $notesInp = $('<input type="text" class="form-control form-control-sm row-notes" placeholder="Примечание...">').val(prefill.notes || '');
+        var $tdNotes = $('<td>').append($notesInp);
+
+        // 11. Действия
+        var $dupBtn = $('<button type="button" class="btn btn-sm btn-outline-primary btn-dup-row me-1" title="Дублировать строку (без бирки)"><i class="bi bi-files"></i></button>');
+        var $delBtn = $('<button type="button" class="btn btn-sm btn-outline-danger btn-del-row" title="Удалить строку"><i class="bi bi-trash"></i></button>');
+        var $tdAct = $('<td class="text-end text-nowrap">').append($dupBtn, $delBtn);
+
+        $tr.append($tdNum, $tdCat, $tdRea, $tdDate, $tdTag, $tdGroup, $tdLact, $tdMetrics, $tdPreg, $tdNotes, $tdAct);
+
+        if (cat) {
+            populateReasonSelect($reaSel, cat, reason);
+        } else {
+            populateReasonSelect($reaSel, '', '');
+        }
+        syncRowLactationAndPwg($tr, { fromGroupChange: prefill.fromGroupChange !== false && prefill.lactation === undefined });
+        return $tr;
+    }
+
+    function addRows(count) {
+        var $body = $('#bulkRowsBody');
+        for (var i = 0; i < count; i++) {
+            $body.append(createRow());
+        }
+        updateRowNumbers();
+    }
+
+    function extractRowPayload($row) {
+        var gestVal = ($row.find('.row-gestation').val() || '').trim();
+        var isPreg = $row.find('.row-pregnant').is(':checked') || (parseInt(gestVal, 10) > 0);
+        return {
+            form_mode: 'cow',
+            category: ($row.find('.row-category').val() || '').trim(),
+            reason: ($row.find('.row-reason').val() || '').trim(),
+            disposal_date: ($row.find('.row-date').val() || '').trim(),
+            ear_tag: ($row.find('.row-ear-tag').val() || '').trim(),
+            age_group: ($row.find('.row-age-group').val() || '').trim(),
+            breed: ($row.find('.row-breed').val() || '').trim(),
+            lactation: ($row.find('.row-lactation').val() || '').trim(),
+            lactation_days: ($row.find('.row-dim').val() || '').trim(),
+            weight: ($row.find('.row-weight').val() || '').trim(),
+            milk_yield: ($row.find('.row-milk').val() || '').trim(),
+            is_pregnant: isPreg ? 1 : 0,
+            gestation_days: isPreg ? gestVal : '',
+            notes: ($row.find('.row-notes').val() || '').trim()
+        };
+    }
+
+    function showBulkAlert(type, titleText, detailText, showJournalLink) {
+        var $box = $('#bulkResultAlert');
+        $box.removeClass('d-none alert-success alert-warning alert-danger').addClass('alert-' + type);
+        $box.empty();
+
+        var $wrap = $('<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">');
+        var $msgCol = $('<div>');
+        $msgCol.append($('<strong class="me-1">').text(titleText));
+        if (detailText) {
+            $msgCol.append($('<span>').text(detailText));
+        }
+        $wrap.append($msgCol);
+
+        if (showJournalLink) {
+            $wrap.append(
+                $('<a class="btn btn-sm btn-outline-dark fw-semibold">')
+                    .attr('href', COWS_LIST_URL)
+                    .text('Открыть журнал коров →')
+            );
+        }
+        $box.append($wrap);
+    }
+
+    // Шаблон причины при изменении вида выбытия в шапке
+    $('#tpl_category').on('change', function() {
+        populateReasonSelect($('#tpl_reason'), $(this).val(), '');
+    });
+
+    $('#applyTemplateAllBtn').on('click', function() {
+        var tDate = $('#tpl_date').val();
+        var tCat = $('#tpl_category').val();
+        var tRea = $('#tpl_reason').val();
+        var tAg = $('#tpl_age_group').val();
+        var tBreed = $('#tpl_breed').val();
+
+        $('#bulkRowsBody tr.bulk-row').each(function() {
+            var $r = $(this);
+            clearRowError($r);
+            if (tDate) $r.find('.row-date').val(tDate);
+            if (tAg) {
+                $r.find('.row-age-group').val(tAg);
+                syncRowLactationAndPwg($r, { fromGroupChange: true });
+            }
+            if (tBreed) $r.find('.row-breed').val(tBreed);
+            if (tCat) {
+                $r.find('.row-category').val(tCat);
+                populateReasonSelect($r.find('.row-reason'), tCat, tRea || '');
+            }
+        });
+    });
+
+    $('#addRowBtn').on('click', function() { addRows(1); });
+    $('#addFiveRowsBtn').on('click', function() { addRows(5); });
+    $('#clearRowsBtn').on('click', function() {
+        $('#bulkRowsBody').empty();
+        $('#bulkResultAlert').addClass('d-none').empty();
+        addRows(3);
+    });
+
+    // Делегированные обработчики внутри таблицы
+    $(document).on('change', '.row-category', function() {
+        var $r = $(this).closest('tr.bulk-row');
+        clearRowError($r);
+        populateReasonSelect($r.find('.row-reason'), $(this).val(), '');
+    });
+
+    $(document).on('change', '.row-age-group', function() {
+        var $r = $(this).closest('tr.bulk-row');
+        clearRowError($r);
+        syncRowLactationAndPwg($r, { fromGroupChange: true });
+    });
+
+    $(document).on('input change', '.row-lactation', function() {
+        if ($(this).prop('readonly')) return;
+        var $r = $(this).closest('tr.bulk-row');
+        clearRowError($r);
+        var lactVal = parseInt(($(this).val() || '').trim(), 10);
+        var curAg = $r.find('.row-age-group').val() || '';
+        if (lactVal === 1 && curAg === 'Полновозрастные коровы (2+ лакт.)') {
+            $r.find('.row-age-group').val('Коровы 1-й лактации (первотёлки)');
+            syncRowLactationAndPwg($r, { autoMsg: 'ПВГ → первотёлки' });
+            return;
+        }
+        if (!isNaN(lactVal) && lactVal >= 2 && curAg === 'Коровы 1-й лактации (первотёлки)') {
+            $r.find('.row-age-group').val('Полновозрастные коровы (2+ лакт.)');
+            syncRowLactationAndPwg($r, { autoMsg: 'ПВГ → 2+ лакт.' });
+            return;
+        }
+        syncRowLactationAndPwg($r);
+    });
+
+    $(document).on('input', '.row-dim', function() {
+        var $r = $(this).closest('tr.bulk-row');
+        clearRowError($r);
+        syncRowLactationAndPwg($r);
+    });
+
+    $(document).on('change', '.row-pregnant', function() {
+        var $r = $(this).closest('tr.bulk-row');
+        if (!$(this).is(':checked')) $r.find('.row-gestation').val('');
+    });
+
+    $(document).on('input', '.row-gestation', function() {
+        var $r = $(this).closest('tr.bulk-row');
+        var v = parseInt($(this).val(), 10) || 0;
+        if (v > 0) $r.find('.row-pregnant').prop('checked', true);
+    });
+
+    $(document).on('click', '.btn-dup-row', function() {
+        var $src = $(this).closest('tr.bulk-row');
+        var data = extractRowPayload($src);
+        data.ear_tag = '';
+        data.fromGroupChange = false;
+        var $copy = createRow(data);
+        $src.after($copy);
+        updateRowNumbers();
+    });
+
+    $(document).on('click', '.btn-del-row', function() {
+        var $rows = $('#bulkRowsBody tr.bulk-row');
+        if ($rows.length <= 1) {
+            var $only = $rows.first();
+            $only.replaceWith(createRow());
+        } else {
+            $(this).closest('tr.bulk-row').remove();
+        }
+        updateRowNumbers();
+    });
+
+    // Сохранение всех карточек
+    $('#saveBulkBtn').on('click', function() {
+        var $btn = $(this);
+        var $rows = $('#bulkRowsBody tr.bulk-row');
+        var items = [];
+        var activeRowEls = [];
+
+        $rows.each(function() {
+            var $r = $(this);
+            clearRowError($r);
+            var p = extractRowPayload($r);
+            var isUntouched = !p.category && !p.reason && !p.ear_tag && !p.weight && !p.milk_yield && !p.notes;
+            if (!isUntouched) {
+                items.push(p);
+                activeRowEls.push($r);
+            }
+        });
+
+        if (items.length === 0) {
+            showBulkAlert('warning', 'Заполните хотя бы одну строку: ', 'укажите вид выбытия, причину и дату.', false);
+            return;
+        }
+
+        // Проверка HTML5-валидности согласованности ПВГ/лактации/DIM
+        var clientInvalid = false;
+        for (var i = 0; i < activeRowEls.length; i++) {
+            var $row = activeRowEls[i];
+            syncRowLactationAndPwg($row);
+            var lEl = $row.find('.row-lactation').get(0);
+            var dEl = $row.find('.row-dim').get(0);
+            if (lEl && !lEl.checkValidity()) {
+                setRowError($row, lEl.validationMessage);
+                clientInvalid = true;
+            } else if (dEl && !dEl.checkValidity()) {
+                setRowError($row, dEl.validationMessage);
+                clientInvalid = true;
+            }
+        }
+        if (clientInvalid) {
+            showBulkAlert('danger', 'Проверьте выделенные строки: ', 'обнаружено несоответствие группы, лактации или DIM.', false);
+            return;
+        }
+
+        $btn.prop('disabled', true);
+        var csrfToken = $('meta[name="csrf-token"]').attr('content') || '';
+
+        fetch(BULK_ENDPOINT, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRFToken': csrfToken
+            },
+            body: JSON.stringify(items)
+        })
+        .then(function(response) {
+            return response.json().then(function(data) {
+                return { ok: response.ok, status: response.status, data: data };
+            });
+        })
+        .then(function(res) {
+            var data = res.data || {};
+            if (data.success) {
+                var codesText = Array.isArray(data.created_codes) && data.created_codes.length
+                    ? (' Присвоенные номера: ' + data.created_codes.slice(0, 6).join(', ') + (data.created_codes.length > 6 ? '…' : '') + '.')
+                    : '';
+                showBulkAlert('success', data.message || ('Сохранено карточек: ' + data.added_count + '.'), codesText, true);
+                $('#bulkRowsBody').empty();
+                addRows(3);
+                return;
+            }
+
+            // Удаляем успешно сохранённые строки при частичном успехе, чтобы не дублировать их
+            var savedSet = {};
+            if (Array.isArray(data.saved_rows)) {
+                for (var s = 0; s < data.saved_rows.length; s++) {
+                    savedSet[data.saved_rows[s]] = true;
+                }
+            }
+            for (var idx = 0; idx < activeRowEls.length; idx++) {
+                if (savedSet[idx + 1]) {
+                    activeRowEls[idx].remove();
+                }
+            }
+            if (Array.isArray(data.errors)) {
+                for (var e = 0; e < data.errors.length; e++) {
+                    var errItem = data.errors[e];
+                    var targetEl = activeRowEls[(errItem.row || 1) - 1];
+                    if (targetEl && errItem.errors) {
+                        setRowError(targetEl, errItem.errors.join(' '));
+                    }
+                }
+            }
+            updateRowNumbers();
+            var alertType = data.partial ? 'warning' : 'danger';
+            showBulkAlert(alertType, data.message || data.error || 'Не удалось сохранить строки.', ' Исправьте ошибки в выделенных строках и нажмите сохранить снова.', Boolean(data.partial));
+        })
+        .catch(function() {
+            showBulkAlert('danger', 'Ошибка соединения с сервером.', ' Проверьте авторизацию и повторите попытку.', false);
+        })
+        .finally(function() {
+            $btn.prop('disabled', false);
+        });
+    });
+
+    // Инициализируем 3 пустые строки при открытии
+    addRows(3);
+});
+</script>
 {% endblock %}

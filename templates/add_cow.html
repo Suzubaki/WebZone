@@ -27,176 +27,220 @@
     color: #ffffff !important;
     box-shadow: 0 4px 10px rgba(220, 53, 69, 0.25);
 }
+#addCowCardBtn {
+    width: 42px;
+    height: 42px;
+    transition: transform 0.16s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+#addCowCardBtn:hover {
+    transform: scale(1.08);
+    background-color: #0d6efd;
+    color: #ffffff;
+    box-shadow: 0 6px 14px rgba(13, 110, 253, 0.25);
+}
+.cow-entry-card.card-has-error {
+    outline: 2px solid #dc3545;
+}
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-10 col-xl-9">
-        
+
         <!-- Переключатель типа записи -->
         <div class="card border-0 shadow-sm mb-4 rounded-4 overflow-hidden">
             <div class="card-body p-2 bg-light">
                 <div class="nav nav-pills nav-justified gap-2" id="entry-mode-tabs" role="tablist">
                     <button class="nav-link active rounded-3 py-2.5 fw-semibold d-flex align-items-center justify-content-center gap-2" id="mode-cow-tab" data-bs-toggle="pill" data-bs-target="#mode-cow" type="button" role="tab">
                         <i class="bi bi-card-checklist fs-5"></i>
-                        <span>Выбытие взрослого скота / молодняка</span>
+                        <span>Карточка выбытия</span>
                     </button>
                     <button class="nav-link rounded-3 py-2.5 fw-semibold d-flex align-items-center justify-content-center gap-2" id="mode-stillborn-tab" data-bs-toggle="pill" data-bs-target="#mode-stillborn" type="button" role="tab">
                         <i class="bi bi-heartbreak-fill fs-5"></i>
-                        <span>Регистрация мертворождения / аборта</span>
+                        <span>Мертворождение / аборт</span>
                     </button>
                 </div>
             </div>
         </div>
 
         <div class="tab-content" id="entry-mode-content">
-            <!-- ТАБ 1: Выбытие взрослого скота и молодняка -->
+            <!-- ТАБ 1: Выбытие взрослого скота и молодняка (1 или несколько карточек через «+») -->
             <div class="tab-pane fade show active" id="mode-cow" role="tabpanel">
-                <div class="card border-0 shadow-sm rounded-4">
-                    <div class="card-header bg-primary bg-gradient text-white py-3 px-4 d-flex justify-content-between align-items-center rounded-top-4 border-0">
-                        <div>
-                            <h5 class="mb-0 fw-bold"><i class="bi bi-plus-circle-fill me-2"></i>Акт выбытия животного (ф. 209-АПК / AITS)</h5>
-                            <small class="opacity-75">Учёт падежа, выбраковки и санитарного брака КРС</small>
+                <form method="POST" action="{{ url_for('add_cow') }}" id="cowEntryForm">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="form_mode" value="cow">
+
+                    <div id="cowMultiAlert" class="alert d-none mb-3 rounded-4 shadow-sm" role="alert"></div>
+
+                    {% set cow_fd = form_data if (form_data and form_data.get('form_mode') != 'stillborn') else {} %}
+                    <div id="cowCardsContainer">
+                        <div class="card border-0 shadow-sm rounded-4 mb-3 cow-entry-card">
+                            <div class="card-header bg-primary bg-gradient text-white py-3 px-4 d-flex justify-content-between align-items-center rounded-top-4 border-0">
+                                <div>
+                                    <h5 class="mb-0 fw-bold d-flex align-items-center flex-wrap gap-2">
+                                        <span><i class="bi bi-plus-circle-fill me-2"></i>Акт выбытия животного (ф. 209-АПК / AITS)</span>
+                                        <span class="badge bg-white bg-opacity-25 text-white rounded-pill cow-card-num-badge d-none" style="font-size: 0.78rem;">Карточка № 1</span>
+                                    </h5>
+                                    <small class="opacity-75">Учёт падежа, выбраковки и санитарного брака КРС</small>
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="badge bg-white text-primary px-3 py-2 rounded-pill fw-semibold shadow-sm">Ферма: {{ farm_name }}</span>
+                                    <button type="button" class="btn btn-sm btn-light text-danger rounded-circle d-none cow-remove-card-btn" title="Убрать эту карточку" style="width: 30px; height: 30px; padding: 0;">
+                                        <i class="bi bi-x-lg"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="card-body p-4">
+                                <div class="alert alert-danger py-2 px-3 small fw-semibold d-none cow-card-error mb-3" role="alert"></div>
+
+                                <!-- Секция 1: Категория, причина, дата -->
+                                <div class="mb-4">
+                                    <h6 class="text-uppercase text-muted fw-bold mb-3" style="font-size: 0.75rem; letter-spacing: 1px;">
+                                        <i class="bi bi-1-circle-fill text-primary me-1"></i> Основные параметры выбытия
+                                    </h6>
+                                    <div class="row g-3">
+                                        <div class="col-md-4">
+                                            <label for="category" class="form-label fw-semibold" data-field="category">Вид выбытия *</label>
+                                            <select class="form-select border-primary-subtle cow-category" id="category" name="category" data-field="category" required>
+                                                <option value="">Выберите вид...</option>
+                                                <option value="падёж" {% if cow_fd and cow_fd.get('category') == 'падёж' %}selected{% endif %}>Падёж</option>
+                                                <option value="выбраковка" {% if cow_fd and cow_fd.get('category') == 'выбраковка' %}selected{% endif %}>Выбраковка</option>
+                                                <option value="санитарный" {% if cow_fd and cow_fd.get('category') == 'санитарный' %}selected{% endif %}>Санитарный брак</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-5">
+                                            <label for="reason" class="form-label fw-semibold" data-field="reason">Причина / Ветеринарный диагноз *</label>
+                                            <select class="form-select border-primary-subtle cow-reason" id="reason" name="reason" data-field="reason" disabled required>
+                                                <option value="">Сначала выберите вид выбытия</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label for="disposal_date" class="form-label fw-semibold" data-field="disposal_date">Дата события *</label>
+                                            <input type="date" class="form-control border-primary-subtle cow-date" id="disposal_date" name="disposal_date" data-field="disposal_date" value="{{ cow_fd.get('disposal_date') if cow_fd else today }}" max="{{ today }}" required>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Секция 2: Паспортные данные -->
+                                <div class="mb-4">
+                                    <h6 class="text-uppercase text-muted fw-bold mb-3" style="font-size: 0.75rem; letter-spacing: 1px;">
+                                        <i class="bi bi-2-circle-fill text-primary me-1"></i> Идентификация и группа
+                                    </h6>
+                                    <div class="row g-3">
+                                        <div class="col-md-4">
+                                            <label for="ear_tag" class="form-label fw-semibold" data-field="ear_tag">Идентифик. № (Бирка AITS)</label>
+                                            <input type="text" class="form-control cow-ear-tag" id="ear_tag" name="ear_tag" data-field="ear_tag" value="{{ cow_fd.get('ear_tag', '') if cow_fd else '' }}" placeholder="BY 04 1234567">
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label for="breed" class="form-label fw-semibold" data-field="breed">Порода скота</label>
+                                            <select class="form-select cow-breed" id="breed" name="breed" data-field="breed">
+                                                {% set sel_breed = cow_fd.get('breed') if cow_fd and cow_fd.get('breed') else default_breed %}
+                                                {% for b in breeds %}
+                                                <option value="{{ b }}" {% if sel_breed == b %}selected{% endif %}>{{ b }}</option>
+                                                {% endfor %}
+                                            </select>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label for="age_group" class="form-label fw-semibold" data-field="age_group">Половозрастная группа (ПВГ)</label>
+                                            <select class="form-select cow-age-group" id="age_group" name="age_group" data-field="age_group">
+                                                {% set sel_ag = cow_fd.get('age_group') if cow_fd and cow_fd.get('age_group') else 'Полновозрастные коровы (2+ лакт.)' %}
+                                                {% for ag in age_groups %}
+                                                <option value="{{ ag }}" {% if sel_ag == ag %}selected{% endif %}>{{ ag }}</option>
+                                                {% endfor %}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Секция 3: Физиологические показатели -->
+                                <div class="mb-4">
+                                    <h6 class="text-uppercase text-muted fw-bold mb-3" style="font-size: 0.75rem; letter-spacing: 1px;">
+                                        <i class="bi bi-3-circle-fill text-primary me-1"></i> Физиологические и производственные показатели
+                                    </h6>
+                                    <div class="row g-3">
+                                        <div class="col-md-3">
+                                            <label for="lactation" class="form-label fw-semibold" data-field="lactation">Лактация №</label>
+                                            <input type="number" class="form-control cow-lactation" id="lactation" name="lactation" data-field="lactation" min="0" max="20" value="{{ cow_fd.get('lactation', '') if cow_fd else '' }}" placeholder="0..15">
+                                            <div class="form-text small cow-lactation-hint" id="lactationHint"></div>
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label for="lactation_days" class="form-label fw-semibold text-primary" data-field="lactation_days">Дни лактации (DIM)</label>
+                                            <input type="number" class="form-control cow-dim" id="lactation_days" name="lactation_days" data-field="lactation_days" min="0" max="1500" value="{{ cow_fd.get('lactation_days', '') if cow_fd else '' }}" placeholder="Дней DIM">
+                                            <div class="mt-1 cow-dim-badge" id="lactationPhaseBadge">
+                                                <span class="badge bg-light text-muted border">Фаза рассчитывается авто</span>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label for="weight" class="form-label fw-semibold" data-field="weight">Масса (кг)</label>
+                                            <input type="number" step="0.1" class="form-control cow-weight" id="weight" name="weight" data-field="weight" min="0" value="{{ cow_fd.get('weight', '') if cow_fd else '' }}" placeholder="кг">
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label for="milk_yield" class="form-label fw-semibold" data-field="milk_yield">Удой (кг)</label>
+                                            <input type="number" step="1" class="form-control cow-milk" id="milk_yield" name="milk_yield" data-field="milk_yield" min="0" value="{{ cow_fd.get('milk_yield', '') if cow_fd else '' }}" placeholder="кг">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Секция 4: Материнская стельность -->
+                                <div class="p-3 bg-light rounded-3 border border-primary-subtle mb-4">
+                                    <div class="d-flex align-items-center gap-2 mb-2">
+                                        <i class="bi bi-suit-heart-fill text-danger fs-5"></i>
+                                        <span class="fw-bold text-dark">Материнская стельность на дату выбытия</span>
+                                    </div>
+                                    <div class="row g-3 align-items-center">
+                                        <div class="col-md-6">
+                                            <div class="form-check form-switch fs-6">
+                                                <input class="form-check-input cow-pregnant" type="checkbox" id="is_pregnant" name="is_pregnant" data-field="is_pregnant" value="1" {% if cow_fd and cow_fd.get('is_pregnant') in ['1', 'on', 'true'] %}checked{% endif %}>
+                                                <label class="form-check-label fw-semibold text-dark" for="is_pregnant" data-field="is_pregnant">
+                                                    Корова была стельной на момент выбытия
+                                                </label>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <div class="input-group">
+                                                <span class="input-group-text bg-white small text-muted">Срок стельности:</span>
+                                                <input type="number" class="form-control cow-gestation" id="gestation_days" name="gestation_days" data-field="gestation_days" min="0" max="320" value="{{ cow_fd.get('gestation_days', '') if cow_fd else '' }}" placeholder="Дней (напр. 180)">
+                                                <span class="input-group-text bg-white small text-muted">дн.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Секция 5: Примечание -->
+                                <div class="mb-0">
+                                    <label for="notes" class="form-label fw-semibold" data-field="notes">Заключение комиссии / Примечание</label>
+                                    <input type="text" class="form-control cow-notes" id="notes" name="notes" data-field="notes" value="{{ cow_fd.get('notes', '') if cow_fd else '' }}" placeholder="Клиника, анамнез, заключение ветеринарного врача...">
+                                </div>
+                            </div>
                         </div>
-                        <span class="badge bg-white text-primary px-3 py-2 rounded-pill fw-semibold shadow-sm">Ферма: {{ farm_name }}</span>
                     </div>
-                    <div class="card-body p-4">
-                        {% set cow_fd = form_data if (form_data and form_data.get('form_mode') != 'stillborn') else {} %}
-                        <form method="POST" action="{{ url_for('add_cow') }}">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <input type="hidden" name="form_mode" value="cow">
 
-                            <!-- Секция 1: Категория, причина, дата -->
-                            <div class="mb-4">
-                                <h6 class="text-uppercase text-muted fw-bold mb-3" style="font-size: 0.75rem; letter-spacing: 1px;">
-                                    <i class="bi bi-1-circle-fill text-primary me-1"></i> Основные параметры выбытия
-                                </h6>
-                                <div class="row g-3">
-                                    <div class="col-md-4">
-                                        <label for="category" class="form-label fw-semibold">Вид выбытия *</label>
-                                        <select class="form-select border-primary-subtle" id="category" name="category" required>
-                                            <option value="">Выберите вид...</option>
-                                            <option value="падёж" {% if cow_fd and cow_fd.get('category') == 'падёж' %}selected{% endif %}>Падёж</option>
-                                            <option value="выбраковка" {% if cow_fd and cow_fd.get('category') == 'выбраковка' %}selected{% endif %}>Выбраковка</option>
-                                            <option value="санитарный" {% if cow_fd and cow_fd.get('category') == 'санитарный' %}selected{% endif %}>Санитарный брак</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-5">
-                                        <label for="reason" class="form-label fw-semibold">Причина / Ветеринарный диагноз *</label>
-                                        <select class="form-select border-primary-subtle" id="reason" name="reason" disabled required>
-                                            <option value="">Сначала выберите вид выбытия</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-3">
-                                        <label for="disposal_date" class="form-label fw-semibold">Дата события *</label>
-                                        <input type="date" class="form-control border-primary-subtle" id="disposal_date" name="disposal_date" value="{{ cow_fd.get('disposal_date') if cow_fd else today }}" max="{{ today }}" required>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Секция 2: Паспортные данные -->
-                            <div class="mb-4">
-                                <h6 class="text-uppercase text-muted fw-bold mb-3" style="font-size: 0.75rem; letter-spacing: 1px;">
-                                    <i class="bi bi-2-circle-fill text-primary me-1"></i> Идентификация и группа
-                                </h6>
-                                <div class="row g-3">
-                                    <div class="col-md-4">
-                                        <label for="ear_tag" class="form-label fw-semibold">Идентифик. № (Бирка AITS)</label>
-                                        <input type="text" class="form-control" id="ear_tag" name="ear_tag" value="{{ cow_fd.get('ear_tag', '') if cow_fd else '' }}" placeholder="BY 04 1234567">
-                                    </div>
-                                    <div class="col-md-4">
-                                        <label for="breed" class="form-label fw-semibold">Порода скота</label>
-                                        <select class="form-select" id="breed" name="breed">
-                                            {% set sel_breed = cow_fd.get('breed') if cow_fd and cow_fd.get('breed') else default_breed %}
-                                            {% for b in breeds %}
-                                            <option value="{{ b }}" {% if sel_breed == b %}selected{% endif %}>{{ b }}</option>
-                                            {% endfor %}
-                                        </select>
-                                    </div>
-                                    <div class="col-md-4">
-                                        <label for="age_group" class="form-label fw-semibold">Половозрастная группа (ПВГ)</label>
-                                        <select class="form-select" id="age_group" name="age_group">
-                                            {% set sel_ag = cow_fd.get('age_group') if cow_fd and cow_fd.get('age_group') else 'Полновозрастные коровы (2+ лакт.)' %}
-                                            {% for ag in age_groups %}
-                                            <option value="{{ ag }}" {% if sel_ag == ag %}selected{% endif %}>{{ ag }}</option>
-                                            {% endfor %}
-                                        </select>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Секция 3: Физиологические показатели -->
-                            <div class="mb-4">
-                                <h6 class="text-uppercase text-muted fw-bold mb-3" style="font-size: 0.75rem; letter-spacing: 1px;">
-                                    <i class="bi bi-3-circle-fill text-primary me-1"></i> Физиологические и производственные показатели
-                                </h6>
-                                <div class="row g-3">
-                                    <div class="col-md-3">
-                                        <label for="lactation" class="form-label fw-semibold">Лактация №</label>
-                                        <input type="number" class="form-control" id="lactation" name="lactation" min="0" max="20" value="{{ cow_fd.get('lactation', '') if cow_fd else '' }}" placeholder="0..15">
-                                        <div class="form-text small" id="lactationHint"></div>
-                                    </div>
-                                    <div class="col-md-3">
-                                        <label for="lactation_days" class="form-label fw-semibold text-primary">Дни лактации (DIM)</label>
-                                        <input type="number" class="form-control" id="lactation_days" name="lactation_days" min="0" max="1500" value="{{ cow_fd.get('lactation_days', '') if cow_fd else '' }}" placeholder="Дней DIM">
-                                        <div class="mt-1" id="lactationPhaseBadge">
-                                            <span class="badge bg-light text-muted border">Фаза рассчитывается авто</span>
-                                        </div>
-                                    </div>
-                                    <div class="col-md-3">
-                                        <label for="weight" class="form-label fw-semibold">Масса (кг)</label>
-                                        <input type="number" step="0.1" class="form-control" id="weight" name="weight" min="0" value="{{ cow_fd.get('weight', '') if cow_fd else '' }}" placeholder="кг">
-                                    </div>
-                                    <div class="col-md-3">
-                                        <label for="milk_yield" class="form-label fw-semibold">Удой (кг)</label>
-                                        <input type="number" step="1" class="form-control" id="milk_yield" name="milk_yield" min="0" value="{{ cow_fd.get('milk_yield', '') if cow_fd else '' }}" placeholder="кг">
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Секция 4: Материнская стельность -->
-                            <div class="p-3 bg-light rounded-3 border border-primary-subtle mb-4">
-                                <div class="d-flex align-items-center gap-2 mb-2">
-                                    <i class="bi bi-suit-heart-fill text-danger fs-5"></i>
-                                    <span class="fw-bold text-dark">Материнская стельность на дату выбытия</span>
-                                </div>
-                                <div class="row g-3 align-items-center">
-                                    <div class="col-md-6">
-                                        <div class="form-check form-switch fs-6">
-                                            <input class="form-check-input" type="checkbox" id="is_pregnant" name="is_pregnant" value="1" {% if cow_fd and cow_fd.get('is_pregnant') in ['1', 'on', 'true'] %}checked{% endif %}>
-                                            <label class="form-check-label fw-semibold text-dark" for="is_pregnant">
-                                                Корова была стельной на момент выбытия
-                                            </label>
-                                        </div>
-                                    </div>
-                                    <div class="col-md-6">
-                                        <div class="input-group">
-                                            <span class="input-group-text bg-white small text-muted">Срок стельности:</span>
-                                            <input type="number" class="form-control" id="gestation_days" name="gestation_days" min="0" max="320" value="{{ cow_fd.get('gestation_days', '') if cow_fd else '' }}" placeholder="Дней (напр. 180)">
-                                            <span class="input-group-text bg-white small text-muted">дн.</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Секция 5: Примечание -->
-                            <div class="mb-4">
-                                <label for="notes" class="form-label fw-semibold">Заключение комиссии / Примечание</label>
-                                <input type="text" class="form-control" id="notes" name="notes" value="{{ cow_fd.get('notes', '') if cow_fd else '' }}" placeholder="Клиника, анамнез, заключение ветеринарного врача...">
-                            </div>
-
-                            <div class="d-flex justify-content-between align-items-center pt-3 border-top">
-                                <a href="{{ url_for('view_cows') }}" class="btn btn-outline-secondary px-4 rounded-3">
-                                    <i class="bi bi-arrow-left me-1"></i> В журнал коров
-                                </a>
-                                <button type="submit" class="btn btn-primary px-5 rounded-3 fw-bold">
-                                    <i class="bi bi-check-circle-fill me-2"></i> Сохранить запись
-                                </button>
-                            </div>
-                        </form>
+                    <!-- Плюсик «добавить ещё карточку» прямо в месте появления следующей карточки -->
+                    <div class="d-flex align-items-center justify-content-center my-3 position-relative" id="addCowCardZone">
+                        <div class="border-top w-100 position-absolute top-50 start-0"></div>
+                        <div class="position-relative bg-body px-3 d-inline-flex align-items-center gap-2">
+                            <button type="button" id="addCowCardBtn"
+                                    class="btn btn-light border border-primary text-primary rounded-circle shadow-sm d-inline-flex align-items-center justify-content-center"
+                                    title="Добавить ещё одну карточку коровы">
+                                <i class="bi bi-plus-lg fs-5"></i>
+                            </button>
+                            <span class="small text-muted fw-semibold cow-add-more-label" style="cursor: pointer;">Ещё карточка</span>
+                        </div>
                     </div>
-                </div>
+
+                    <!-- Общая панель отправки -->
+                    <div class="card border-0 shadow-sm rounded-4 mb-2">
+                        <div class="card-body py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <a href="{{ url_for('view_cows') }}" class="btn btn-outline-secondary px-4 rounded-3">
+                                <i class="bi bi-arrow-left me-1"></i> В журнал коров
+                            </a>
+                            <button type="submit" class="btn btn-primary px-5 rounded-3 fw-bold" id="saveCowsSubmitBtn">
+                                <i class="bi bi-check-circle-fill me-2"></i> <span id="saveCowsBtnText">Сохранить запись</span>
+                            </button>
+                        </div>
+                    </div>
+                </form>
             </div>
 
             <!-- ТАБ 2: Обособленная регистрация мертворождения или аборта -->
@@ -317,6 +361,10 @@
 <script>
 $(document).ready(function() {
     var today = {{ today | tojson }};
+    var DEFAULT_BREED = {{ default_breed | tojson }};
+    var BULK_ENDPOINT = {{ url_for('add_multiple_cows') | tojson }};
+    var COWS_LIST_URL = {{ url_for('view_cows') | tojson }};
+
     if (!$('#disposal_date').val()) $('#disposal_date').val(today);
     if (!$('#sb_disposal_date').val()) $('#sb_disposal_date').val(today);
     $('#disposal_date, #sb_disposal_date').attr('max', today);
@@ -326,6 +374,7 @@ $(document).ready(function() {
     if (sbTab && window.bootstrap) new bootstrap.Tab(sbTab).show();
     {% endif %}
 
+    // Логика вкладки мертворождения
     var STILLBORN_PREFILL = {{ (stillborn_prefill or []) | tojson }};
     $('#sb_reason').change(function() {
         var val = ($(this).val() || '').toLowerCase();
@@ -348,13 +397,82 @@ $(document).ready(function() {
     }
     $('#sb_cause').change(toggleSbCustomCause);
     toggleSbCustomCause();
-    
-    // Автосвязка ПВГ, номера лактации и фазы DIM
-    function syncLactationValidity(autoSwitchedMsg) {
-        var grp = ($('#age_group').val() || '').toLowerCase();
-        var $lact = $('#lactation');
-        var $dim = $('#lactation_days');
-        var $hint = $('#lactationHint');
+
+    // Кэш справочника причин по категориям
+    var reasonsCache = {};
+    var reasonRequests = {};
+
+    function fetchReasonsForCategory(category) {
+        if (!category) return $.Deferred().resolve([]).promise();
+        if (reasonsCache[category]) return $.Deferred().resolve(reasonsCache[category]).promise();
+        if (reasonRequests[category]) return reasonRequests[category];
+        var req = $.getJSON('/get_reasons/' + encodeURIComponent(category))
+            .then(function(data) {
+                var list = Array.isArray(data) ? data : [];
+                reasonsCache[category] = list;
+                return list;
+            })
+            .always(function() {
+                delete reasonRequests[category];
+            });
+        reasonRequests[category] = req;
+        return req;
+    }
+
+    function loadCardReasons($card, category, preselect) {
+        var $reasonSelect = $card.find('.cow-reason');
+        if (!category) {
+            $reasonSelect.empty().append('<option value="">Сначала выберите вид выбытия</option>').prop('disabled', true);
+            return;
+        }
+        $reasonSelect.prop('disabled', true).empty().append('<option value="">Загрузка причин...</option>');
+        fetchReasonsForCategory(category).done(function(data) {
+            $reasonSelect.empty().append('<option value="">Выберите причину</option>');
+            $.each(data, function(_, reason) {
+                var $opt = $('<option>', { value: reason, text: reason });
+                if (preselect && reason === preselect) $opt.prop('selected', true);
+                $reasonSelect.append($opt);
+            });
+            $reasonSelect.prop('disabled', false);
+        }).fail(function() {
+            $reasonSelect.empty().append('<option value="">Ошибка загрузки</option>');
+        });
+    }
+
+    function clearCardError($card) {
+        $card.removeClass('card-has-error');
+        $card.find('.cow-card-error').addClass('d-none').text('');
+    }
+
+    function setCardError($card, message) {
+        $card.addClass('card-has-error');
+        $card.find('.cow-card-error').removeClass('d-none').text(message);
+    }
+
+    function showMultiAlert(type, titleText, detailText, showJournalLink) {
+        var $box = $('#cowMultiAlert');
+        $box.removeClass('d-none alert-success alert-warning alert-danger').addClass('alert-' + type).empty();
+        var $wrap = $('<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">');
+        var $txt = $('<div>');
+        $txt.append($('<strong class="me-1">').text(titleText));
+        if (detailText) $txt.append($('<span>').text(detailText));
+        $wrap.append($txt);
+        if (showJournalLink) {
+            $wrap.append(
+                $('<a class="btn btn-sm btn-outline-dark fw-semibold">')
+                    .attr('href', COWS_LIST_URL)
+                    .text('Открыть журнал коров →')
+            );
+        }
+        $box.append($wrap);
+    }
+
+    // Автосвязка ПВГ, номера лактации и фазы DIM для конкретной карточки
+    function syncLactationValidity($card, autoSwitchedMsg) {
+        var grp = ($card.find('.cow-age-group').val() || '').toLowerCase();
+        var $lact = $card.find('.cow-lactation');
+        var $dim = $card.find('.cow-dim');
+        var $hint = $card.find('.cow-lactation-hint');
         var lactRaw = ($lact.val() || '').trim();
         var lactVal = lactRaw === '' ? null : parseInt(lactRaw, 10);
         var dimRaw = ($dim.val() || '').trim();
@@ -406,25 +524,25 @@ $(document).ready(function() {
         }
     }
 
-    function updateLactationPhase(opts) {
+    function updateCardLactationPhase($card, opts) {
         opts = opts || {};
-        var grp = ($('#age_group').val() || '').toLowerCase();
-        var dimVal = $('#lactation_days').val();
-        var $badge = $('#lactationPhaseBadge');
-        var $lact = $('#lactation');
-        var $dim = $('#lactation_days');
-        
+        var grp = ($card.find('.cow-age-group').val() || '').toLowerCase();
+        var $lact = $card.find('.cow-lactation');
+        var $dim = $card.find('.cow-dim');
+        var dimVal = $dim.val();
+        var $badge = $card.find('.cow-dim-badge');
+
         if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1) {
             $badge.html('<span class="badge bg-success-subtle text-success border border-success-subtle">Молодняк (нелактирующее)</span>');
             $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('');
             $lact.prop('readonly', true).addClass('bg-light').attr({ min: 0, max: 20, placeholder: '0' }).val('0');
-            syncLactationValidity(opts.autoSwitchedMsg);
+            syncLactationValidity($card, opts.autoSwitchedMsg);
             return;
         } else if (grp.indexOf('нетел') !== -1) {
             $badge.html('<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Нетели (до 1-го отёла)</span>');
             $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('');
             $lact.prop('readonly', true).addClass('bg-light').attr({ min: 0, max: 20, placeholder: '0' }).val('0');
-            syncLactationValidity(opts.autoSwitchedMsg);
+            syncLactationValidity($card, opts.autoSwitchedMsg);
             return;
         } else if (grp.indexOf('сухосто') !== -1) {
             $badge.html('<span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">Сухостойный период</span>');
@@ -433,7 +551,7 @@ $(document).ready(function() {
             if (opts.fromGroupChange && ($lact.val() || '').trim() === '0') {
                 $lact.val('');
             }
-            syncLactationValidity(opts.autoSwitchedMsg);
+            syncLactationValidity($card, opts.autoSwitchedMsg);
             return;
         } else {
             $dim.prop('readonly', false).removeClass('bg-light');
@@ -441,31 +559,25 @@ $(document).ready(function() {
             if (grp.indexOf('первот') !== -1 || grp.indexOf('1-й лакт') !== -1) {
                 $dim.attr('max', 1500);
                 $lact.attr({ min: 1, max: 20, placeholder: '1' });
-                if (opts.fromGroupChange) {
-                    $lact.val('1');
-                }
+                if (opts.fromGroupChange) $lact.val('1');
             } else if (grp.indexOf('полновозраст') !== -1 || grp.indexOf('2+ лакт') !== -1) {
                 $dim.attr('max', 1500);
                 $lact.attr({ min: 2, max: 20, placeholder: '2..15' });
                 if (opts.fromGroupChange) {
                     var curL = parseInt(($lact.val() || '').trim(), 10);
-                    if (!isNaN(curL) && curL < 2) {
-                        $lact.val('');
-                    }
+                    if (!isNaN(curL) && curL < 2) $lact.val('');
                 }
             } else if (grp.indexOf('новотел') !== -1) {
                 $dim.attr('max', 30);
                 $lact.attr({ min: 1, max: 20, placeholder: '1..15' });
-                if (opts.fromGroupChange && ($lact.val() || '').trim() === '0') {
-                    $lact.val('');
-                }
+                if (opts.fromGroupChange && ($lact.val() || '').trim() === '0') $lact.val('');
             } else {
                 $dim.attr('max', 1500);
                 $lact.attr({ min: 0, max: 20, placeholder: '0..15' });
             }
         }
 
-        syncLactationValidity(opts.autoSwitchedMsg);
+        syncLactationValidity($card, opts.autoSwitchedMsg);
 
         if (!dimVal || dimVal === '') {
             $badge.html('<span class="badge bg-light text-muted border">Укажите дни DIM для расчета фазы</span>');
@@ -486,73 +598,338 @@ $(document).ready(function() {
         }
     }
 
-    $('#age_group').change(function() {
+    function reindexCowCards() {
+        var $cards = $('#cowCardsContainer .cow-entry-card');
+        var total = $cards.length;
+        var $form = $('#cowEntryForm');
+
+        if (total === 1) {
+            $form.removeAttr('novalidate');
+            $('#saveCowsBtnText').text('Сохранить запись');
+        } else {
+            $form.attr('novalidate', 'novalidate');
+            $('#saveCowsBtnText').text('Сохранить карточки (' + total + ')');
+        }
+
+        $cards.each(function(idx) {
+            var $c = $(this);
+            var prefix = idx === 0 ? '' : ('cow_c' + (idx + 1) + '_');
+
+            $c.find('[data-field]').each(function() {
+                var $el = $(this);
+                var field = $el.attr('data-field');
+                var newId = prefix + field;
+                if ($el.is('label')) {
+                    $el.attr('for', newId);
+                } else {
+                    $el.attr('id', newId);
+                    $el.attr('name', field);
+                }
+            });
+
+            $c.find('.cow-lactation-hint').attr('id', idx === 0 ? 'lactationHint' : (prefix + 'lactationHint'));
+            $c.find('.cow-dim-badge').attr('id', idx === 0 ? 'lactationPhaseBadge' : (prefix + 'lactationPhaseBadge'));
+
+            var $numBadge = $c.find('.cow-card-num-badge');
+            var $delBtn = $c.find('.cow-remove-card-btn');
+            if (total > 1) {
+                $numBadge.text('Карточка № ' + (idx + 1)).removeClass('d-none');
+                $delBtn.removeClass('d-none');
+            } else {
+                $numBadge.addClass('d-none');
+                $delBtn.addClass('d-none');
+            }
+        });
+    }
+
+    function extractCardPayload($card) {
+        var gestVal = ($card.find('.cow-gestation').val() || '').trim();
+        var isPreg = $card.find('.cow-pregnant').is(':checked') || (parseInt(gestVal, 10) > 0);
+        return {
+            form_mode: 'cow',
+            category: ($card.find('.cow-category').val() || '').trim(),
+            reason: ($card.find('.cow-reason').val() || '').trim(),
+            disposal_date: ($card.find('.cow-date').val() || '').trim(),
+            ear_tag: ($card.find('.cow-ear-tag').val() || '').trim(),
+            breed: ($card.find('.cow-breed').val() || '').trim(),
+            age_group: ($card.find('.cow-age-group').val() || '').trim(),
+            lactation: ($card.find('.cow-lactation').val() || '').trim(),
+            lactation_days: ($card.find('.cow-dim').val() || '').trim(),
+            weight: ($card.find('.cow-weight').val() || '').trim(),
+            milk_yield: ($card.find('.cow-milk').val() || '').trim(),
+            is_pregnant: isPreg ? 1 : 0,
+            gestation_days: isPreg ? gestVal : '',
+            notes: ($card.find('.cow-notes').val() || '').trim()
+        };
+    }
+
+    function resetCardToClean($card, defaults) {
+        defaults = defaults || {};
+        clearCardError($card);
+        var cat = defaults.category !== undefined ? defaults.category : '';
+        var rea = defaults.reason !== undefined ? defaults.reason : '';
+        var dt = defaults.disposal_date || today;
+        var ag = defaults.age_group || 'Полновозрастные коровы (2+ лакт.)';
+        var br = defaults.breed || DEFAULT_BREED;
+
+        $card.find('.cow-category').val(cat);
+        loadCardReasons($card, cat, rea);
+        $card.find('.cow-date').val(dt).attr('max', today);
+        $card.find('.cow-ear-tag').val('');
+        $card.find('.cow-breed').val(br);
+        $card.find('.cow-age-group').val(ag);
+        $card.find('.cow-lactation').val('');
+        $card.find('.cow-dim').val('');
+        $card.find('.cow-weight').val('');
+        $card.find('.cow-milk').val('');
+        $card.find('.cow-pregnant').prop('checked', false);
+        $card.find('.cow-gestation').val('');
+        $card.find('.cow-notes').val('');
+
+        var grp = ag.toLowerCase();
+        if (grp.indexOf('сухосто') !== -1) {
+            $card.find('.cow-pregnant').prop('checked', true);
+            $card.find('.cow-gestation').val(210);
+        } else if (grp.indexOf('нетел') !== -1) {
+            $card.find('.cow-pregnant').prop('checked', true);
+            $card.find('.cow-gestation').val(180);
+        }
+        updateCardLactationPhase($card, { fromGroupChange: true });
+    }
+
+    // Делегированные обработчики для всех карточек
+    $('#cowCardsContainer').on('change', '.cow-category', function() {
+        var $c = $(this).closest('.cow-entry-card');
+        clearCardError($c);
+        loadCardReasons($c, $(this).val(), null);
+    });
+
+    $('#cowCardsContainer').on('change', '.cow-reason, .cow-date', function() {
+        clearCardError($(this).closest('.cow-entry-card'));
+    });
+
+    $('#cowCardsContainer').on('change', '.cow-age-group', function() {
+        var $c = $(this).closest('.cow-entry-card');
+        clearCardError($c);
         var grp = ($(this).val() || '').toLowerCase();
         if (grp.indexOf('сухосто') !== -1) {
-            $('#is_pregnant').prop('checked', true);
-            if (!$('#gestation_days').val()) $('#gestation_days').val(210);
+            $c.find('.cow-pregnant').prop('checked', true);
+            if (!$c.find('.cow-gestation').val()) $c.find('.cow-gestation').val(210);
         } else if (grp.indexOf('нетел') !== -1) {
-            $('#is_pregnant').prop('checked', true);
-            if (!$('#gestation_days').val()) $('#gestation_days').val(180);
+            $c.find('.cow-pregnant').prop('checked', true);
+            if (!$c.find('.cow-gestation').val()) $c.find('.cow-gestation').val(180);
         }
-        updateLactationPhase({ fromGroupChange: true });
+        updateCardLactationPhase($c, { fromGroupChange: true });
     });
-    $('#lactation').on('input change', function() {
+
+    $('#cowCardsContainer').on('input change', '.cow-lactation', function() {
         if ($(this).prop('readonly')) return;
+        var $c = $(this).closest('.cow-entry-card');
+        clearCardError($c);
         var lactVal = parseInt(($(this).val() || '').trim(), 10);
-        var curAg = $('#age_group').val() || '';
+        var curAg = $c.find('.cow-age-group').val() || '';
         if (lactVal === 1 && curAg === 'Полновозрастные коровы (2+ лакт.)') {
-            $('#age_group').val('Коровы 1-й лактации (первотёлки)');
-            updateLactationPhase({ autoSwitchedMsg: 'ПВГ авто: Коровы 1-й лактации' });
+            $c.find('.cow-age-group').val('Коровы 1-й лактации (первотёлки)');
+            updateCardLactationPhase($c, { autoSwitchedMsg: 'ПВГ авто: Коровы 1-й лактации' });
             return;
         }
         if (!isNaN(lactVal) && lactVal >= 2 && curAg === 'Коровы 1-й лактации (первотёлки)') {
-            $('#age_group').val('Полновозрастные коровы (2+ лакт.)');
-            updateLactationPhase({ autoSwitchedMsg: 'ПВГ авто: Полновозрастные (2+)' });
+            $c.find('.cow-age-group').val('Полновозрастные коровы (2+ лакт.)');
+            updateCardLactationPhase($c, { autoSwitchedMsg: 'ПВГ авто: Полновозрастные (2+)' });
             return;
         }
-        syncLactationValidity();
+        syncLactationValidity($c);
     });
-    $('#is_pregnant').change(function() {
-        if (!$(this).is(':checked')) {
-            $('#gestation_days').val('');
-        }
-    });
-    $('#gestation_days').on('input', function() {
-        var val = parseInt($(this).val(), 10) || 0;
-        if (val > 0) $('#is_pregnant').prop('checked', true);
-    });
-    $('#lactation_days').on('input', function() { updateLactationPhase(); });
-    updateLactationPhase({ isInitial: true });
 
-    function loadAddReasons(category, preselect) {
-        var $reasonSelect = $('#reason');
-        $reasonSelect.empty().append('<option value="">Загрузка причин...</option>');
-        
-        if (category) {
-            $.getJSON('/get_reasons/' + encodeURIComponent(category), function(data) {
-                $reasonSelect.empty().append('<option value="">Выберите причину</option>');
-                $.each(data, function(index, reason) {
-                    var $opt = $('<option>', { value: reason, text: reason });
-                    if (preselect && reason === preselect) $opt.prop('selected', true);
-                    $reasonSelect.append($opt);
-                });
-                $reasonSelect.prop('disabled', false);
-            }).fail(function() {
-                $reasonSelect.empty().append('<option value="">Ошибка загрузки</option>');
-            });
+    $('#cowCardsContainer').on('input', '.cow-dim', function() {
+        var $c = $(this).closest('.cow-entry-card');
+        clearCardError($c);
+        updateCardLactationPhase($c);
+    });
+
+    $('#cowCardsContainer').on('change', '.cow-pregnant', function() {
+        var $c = $(this).closest('.cow-entry-card');
+        if (!$(this).is(':checked')) $c.find('.cow-gestation').val('');
+    });
+
+    $('#cowCardsContainer').on('input', '.cow-gestation', function() {
+        var $c = $(this).closest('.cow-entry-card');
+        var val = parseInt($(this).val(), 10) || 0;
+        if (val > 0) $c.find('.cow-pregnant').prop('checked', true);
+    });
+
+    $('#cowCardsContainer').on('click', '.cow-remove-card-btn', function() {
+        var $cards = $('#cowCardsContainer .cow-entry-card');
+        if ($cards.length <= 1) return;
+        $(this).closest('.cow-entry-card').remove();
+        reindexCowCards();
+    });
+
+    // Нажатие на «+» добавляет новую карточку прямо в этом месте
+    function addAnotherCowCard() {
+        var $container = $('#cowCardsContainer');
+        var $lastCard = $container.find('.cow-entry-card').last();
+        var lastData = extractCardPayload($lastCard);
+
+        var $clone = $lastCard.clone(false);
+        $container.append($clone);
+        resetCardToClean($clone, {
+            category: lastData.category,
+            reason: lastData.reason,
+            disposal_date: lastData.disposal_date || today,
+            age_group: lastData.age_group,
+            breed: lastData.breed
+        });
+        reindexCowCards();
+
+        var targetEl = $clone.get(0);
+        if (targetEl && targetEl.scrollIntoView) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        if (lastData.category) {
+            $clone.find('.cow-ear-tag').focus();
         } else {
-            $reasonSelect.empty().append('<option value="">Сначала выберите категорию</option>').prop('disabled', true);
+            $clone.find('.cow-category').focus();
         }
     }
 
-    $('#category').change(function() {
-        loadAddReasons($(this).val(), null);
-    });
+    $('#addCowCardBtn').on('click', addAnotherCowCard);
+    $('.cow-add-more-label').on('click', addAnotherCowCard);
 
+    // Инициализация первой карточки
+    var $firstCard = $('#cowCardsContainer .cow-entry-card').first();
+    updateCardLactationPhase($firstCard, { isInitial: true });
     {% if form_data and form_data.get('category') and form_data.get('form_mode') != 'stillborn' %}
-    loadAddReasons({{ form_data.get('category') | tojson }}, {{ form_data.get('reason', '') | tojson }});
+    loadCardReasons($firstCard, {{ form_data.get('category') | tojson }}, {{ form_data.get('reason', '') | tojson }});
     {% endif %}
+    reindexCowCards();
+
+    // Отправка: 1 карточка — обычным POST; 2+ карточки — пакетно в JSON с поддержкой частичного сохранения
+    $('#cowEntryForm').on('submit', function(e) {
+        var $cards = $('#cowCardsContainer .cow-entry-card');
+        if ($cards.length <= 1) {
+            return true;
+        }
+
+        e.preventDefault();
+        $('#cowMultiAlert').addClass('d-none').empty();
+
+        var items = [];
+        var cardEls = [];
+        var firstInvalidEl = null;
+
+        $cards.each(function() {
+            var $c = $(this);
+            clearCardError($c);
+            syncLactationValidity($c);
+            var p = extractCardPayload($c);
+            items.push(p);
+            cardEls.push($c);
+
+            var errs = [];
+            if (!p.category) errs.push('Выберите вид выбытия.');
+            if (!p.reason) errs.push('Выберите причину.');
+            if (!p.disposal_date) errs.push('Укажите дату события.');
+
+            var lEl = $c.find('.cow-lactation').get(0);
+            var dEl = $c.find('.cow-dim').get(0);
+            if (lEl && !lEl.checkValidity()) errs.push(lEl.validationMessage);
+            if (dEl && !dEl.checkValidity()) errs.push(dEl.validationMessage);
+
+            if (errs.length > 0) {
+                setCardError($c, errs.join(' '));
+                if (!firstInvalidEl) firstInvalidEl = $c.get(0);
+            }
+        });
+
+        if (firstInvalidEl) {
+            showMultiAlert('danger', 'Проверьте заполнение карточек: ', 'исправьте выделенные поля и нажмите сохранить снова.', false);
+            if (firstInvalidEl.scrollIntoView) {
+                firstInvalidEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            return;
+        }
+
+        var $btn = $('#saveCowsSubmitBtn');
+        $btn.prop('disabled', true);
+        var csrfToken = $('meta[name="csrf-token"]').attr('content') || '';
+
+        fetch(BULK_ENDPOINT, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRFToken': csrfToken
+            },
+            body: JSON.stringify(items)
+        })
+        .then(function(response) {
+            return response.json().then(function(data) {
+                return { ok: response.ok, status: response.status, data: data };
+            });
+        })
+        .then(function(res) {
+            var data = res.data || {};
+            if (data.success) {
+                var codesText = Array.isArray(data.created_codes) && data.created_codes.length
+                    ? (' Присвоенные номера: ' + data.created_codes.slice(0, 6).join(', ') + (data.created_codes.length > 6 ? '…' : '') + '.')
+                    : '';
+                showMultiAlert('success', data.message || ('Сохранено карточек: ' + data.added_count + '.'), codesText, true);
+
+                var $keep = $('#cowCardsContainer .cow-entry-card').first();
+                $('#cowCardsContainer .cow-entry-card').slice(1).remove();
+                resetCardToClean($keep, {});
+                reindexCowCards();
+
+                var alertEl = document.getElementById('cowMultiAlert');
+                if (alertEl && alertEl.scrollIntoView) {
+                    alertEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                return;
+            }
+
+            // При частичном сохранении убираем успешно записанные карточки, оставляя только ошибочные
+            var savedSet = {};
+            if (Array.isArray(data.saved_rows)) {
+                for (var s = 0; s < data.saved_rows.length; s++) {
+                    savedSet[data.saved_rows[s]] = true;
+                }
+            }
+            for (var i = 0; i < cardEls.length; i++) {
+                if (savedSet[i + 1]) {
+                    cardEls[i].remove();
+                }
+            }
+            if (Array.isArray(data.errors)) {
+                for (var eIdx = 0; eIdx < data.errors.length; eIdx++) {
+                    var errItem = data.errors[eIdx];
+                    var targetCard = cardEls[(errItem.row || 1) - 1];
+                    if (targetCard && errItem.errors) {
+                        setCardError(targetCard, errItem.errors.join(' '));
+                    }
+                }
+            }
+            reindexCowCards();
+            var alertType = data.partial ? 'warning' : 'danger';
+            showMultiAlert(
+                alertType,
+                data.message || data.error || 'Не удалось сохранить карточки.',
+                ' Исправьте ошибки в оставшихся карточках и сохраните снова.',
+                Boolean(data.partial)
+            );
+            var alertEl2 = document.getElementById('cowMultiAlert');
+            if (alertEl2 && alertEl2.scrollIntoView) {
+                alertEl2.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        })
+        .catch(function() {
+            showMultiAlert('danger', 'Ошибка соединения с сервером.', ' Проверьте подключение и повторите попытку.', false);
+        })
+        .finally(function() {
+            $btn.prop('disabled', false);
+        });
+    });
 });
 </script>
 {% endblock %}

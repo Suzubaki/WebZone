@@ -9,7 +9,7 @@ from flask import (
 )
 import openpyxl
 
-from config import Config
+from config import Config, today_local
 from database import get_db_connection, log_audit_event, run_write_transaction
 from domain import (
     compute_lactation_phase,
@@ -460,6 +460,22 @@ def add_multiple_cows():
         flash(err_msg, 'danger')
         return redirect(url_for('cows.view_cows'))
 
+    today_dt = today_local()
+    today_str = today_dt.strftime('%Y-%m-%d')
+
+    def _render_bulk(raw_data='', status_code=200):
+        resp = render_template(
+            'add_multiple_cows.html',
+            categories=Config.DISPOSAL_CATEGORIES,
+            farm_name=farm_name,
+            breeds=Config.BREEDS,
+            default_breed=Config.DEFAULT_BREED,
+            age_groups=Config.AGE_GROUPS,
+            today=today_str,
+            raw_cows_data=raw_data,
+        )
+        return (resp, status_code) if status_code != 200 else resp
+
     if request.method == 'POST':
         cows_data = None
         raw_text_input = ''
@@ -479,17 +495,15 @@ def add_multiple_cows():
                     cows_data = None
 
         if not isinstance(cows_data, list) or len(cows_data) == 0:
-            err_msg = 'Передайте корректный непустой JSON-массив записей.'
+            err_msg = 'Добавьте хотя бы одну заполненную карточку выбытия.'
             if request.is_json:
                 return jsonify({'success': False, 'error': err_msg, 'added_count': 0, 'skipped_count': 0, 'errors': []}), 400
             flash(err_msg, 'danger')
-            return render_template('add_multiple_cows.html', categories=Config.DISPOSAL_CATEGORIES, farm_name=farm_name, raw_cows_data=raw_text_input), 400
-
-        today_dt = date.today()
-        today_str = today_dt.strftime('%Y-%m-%d')
+            return _render_bulk(raw_text_input, 400)
 
         # Предварительная валидация всех строк ДО открытия пишущей транзакции
         prepared_ops = []
+        saved_rows = []
         row_errors = []
         for idx, item in enumerate(cows_data, start=1):
             if not isinstance(item, dict):
@@ -509,6 +523,7 @@ def add_multiple_cows():
                     row_errors.append({'row': idx, 'errors': errs_sb})
                     continue
                 prepared_ops.append(('stillborn', cleaned_sb))
+                saved_rows.append(idx)
                 continue
 
             cleaned_cow, errs_cow = validate_cow_payload(item_copy, today_date=today_dt)
@@ -516,20 +531,25 @@ def add_multiple_cows():
                 row_errors.append({'row': idx, 'errors': errs_cow})
                 continue
             prepared_ops.append(('cow', cleaned_cow))
+            saved_rows.append(idx)
 
         added_cows_count = 0
         added_stillborn_count = 0
+        created_codes = []
         if prepared_ops:
             def _tx_batch(_conn, cursor):
                 cows_cnt = 0
                 sb_cnt = 0
+                codes = []
                 for kind, payload in prepared_ops:
                     if kind == 'stillborn':
-                        insert_stillborn_record(cursor, farm_name, session.get('user_id'), payload)
+                        _, code = insert_stillborn_record(cursor, farm_name, session.get('user_id'), payload)
                         sb_cnt += 1
+                        codes.append(code)
                     else:
-                        insert_cow_record(cursor, farm_name, session.get('user_id'), payload)
+                        _, code = insert_cow_record(cursor, farm_name, session.get('user_id'), payload)
                         cows_cnt += 1
+                        codes.append(code)
 
                 if cows_cnt + sb_cnt > 0:
                     log_audit_event(
@@ -542,9 +562,9 @@ def add_multiple_cows():
                         ip_address=request.remote_addr,
                         cursor=cursor
                     )
-                return cows_cnt, sb_cnt
+                return cows_cnt, sb_cnt, codes
 
-            added_cows_count, added_stillborn_count = run_write_transaction(_tx_batch)
+            added_cows_count, added_stillborn_count, created_codes = run_write_transaction(_tx_batch)
 
         total_added = added_cows_count + added_stillborn_count
         skipped_count = len(row_errors)
@@ -557,6 +577,8 @@ def add_multiple_cows():
                 'skipped_count': skipped_count,
                 'cows_count': added_cows_count,
                 'stillborn_count': added_stillborn_count,
+                'saved_rows': saved_rows,
+                'created_codes': created_codes,
                 'errors': row_errors,
             }
             if skipped_count > 0:
@@ -564,6 +586,8 @@ def add_multiple_cows():
                     f"Сохранено {total_added} из {len(cows_data)} записей. "
                     f"Отклонено строк с ошибками: {skipped_count}."
                 )
+            else:
+                payload['message'] = f"Успешно сохранено карточек выбытия: {total_added}."
             status_code = 200 if total_added > 0 else 400
             return jsonify(payload), status_code
 
@@ -581,12 +605,12 @@ def add_multiple_cows():
                 )
                 return redirect(url_for('cows.view_cows'))
             flash(f'Записи не добавлены. Ошибки в строках ({skipped_count}): {preview_errs}', 'danger')
-            return render_template('add_multiple_cows.html', categories=Config.DISPOSAL_CATEGORIES, farm_name=farm_name, raw_cows_data=raw_text_input), 400
+            return _render_bulk(raw_text_input, 400)
 
         flash(f'Успешно добавлено записей: {total_added} (выбытие: {added_cows_count}, мертворождения: {added_stillborn_count})', 'success')
         return redirect(url_for('cows.view_cows'))
 
-    return render_template('add_multiple_cows.html', categories=Config.DISPOSAL_CATEGORIES, farm_name=farm_name, raw_cows_data='')
+    return _render_bulk()
 
 
 def _infer_age_group_from_import(rea_low, notes_low, lact):

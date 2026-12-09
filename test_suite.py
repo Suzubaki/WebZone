@@ -1969,6 +1969,133 @@ class CattleSystemTestCase(unittest.TestCase):
         conn.close()
         self.logout()
 
+    # 24. МАССОВОЕ ДОБАВЛЕНИЕ КАРТОЧЕК КОРОВ ЧЕРЕЗ «+» В ФОРМЕ ДОБАВЛЕНИЯ + JSON-ПАКЕТ
+    def test_24_bulk_add_cows_ui_and_partial_save(self):
+        from config import today_local
+        self.login('farm1', 'Farm1Test#123')
+
+        # 24.1 Проверяем плюсик «Ещё карточка» прямо в /add_cow и отсутствие лишних отдельных кнопок
+        res_single = self.client.get('/add_cow')
+        self.assertEqual(res_single.status_code, 200)
+        single_html = res_single.data.decode('utf-8')
+        self.assertIn('addCowCardBtn', single_html)
+        self.assertIn('cowCardsContainer', single_html)
+        self.assertIn('cow-entry-card', single_html)
+        self.assertNotIn('Массовое добавление (список)', single_html)
+        self.assertNotIn('Массовое добавление коров', single_html)
+
+        res_list = self.client.get('/cows')
+        self.assertEqual(res_list.status_code, 200)
+        list_html = res_list.data.decode('utf-8')
+        self.assertNotIn('Массово (список)', list_html)
+        self.assertNotIn('Массовое добавление коров', list_html)
+
+        # 24.2 Полный пакетный JSON-запрос с двумя коровами и всеми полями карточки
+        csrf_tok = self._extract_csrf(res_single.data)
+        today_str = today_local().strftime('%Y-%m-%d')
+        payload = [
+            {
+                'form_mode': 'cow',
+                'category': 'выбраковка',
+                'reason': 'Мастит хронический (атрофия долей)',
+                'disposal_date': today_str,
+                'ear_tag': 'BY 04 TESTBULK1',
+                'age_group': 'Полновозрастные коровы (2+ лакт.)',
+                'breed': 'Голштинская',
+                'lactation': 3,
+                'lactation_days': 140,
+                'weight': 545.5,
+                'milk_yield': 16.0,
+                'is_pregnant': 1,
+                'gestation_days': 95,
+                'notes': 'Массовый тест 1'
+            },
+            {
+                'form_mode': 'cow',
+                'category': 'падёж',
+                'reason': 'Смещение/заворот сычуга',
+                'disposal_date': today_str,
+                'ear_tag': 'BY 04 TESTBULK2',
+                'age_group': 'Коровы 1-й лактации (первотёлки)',
+                'breed': 'Черно-пёстрая белорусской селекции',
+                'lactation': 1,
+                'lactation_days': 18,
+                'weight': 480.0,
+                'milk_yield': 21.5,
+                'is_pregnant': 0,
+                'gestation_days': '',
+                'notes': 'Массовый тест 2'
+            }
+        ]
+        res_post = self.client.post(
+            '/add_multiple_cows',
+            json=payload,
+            headers={'X-CSRFToken': csrf_tok, 'X-Requested-With': 'XMLHttpRequest'}
+        )
+        self.assertEqual(res_post.status_code, 200)
+        j = res_post.get_json()
+        self.assertTrue(j['success'])
+        self.assertEqual(j['added_count'], 2)
+        self.assertEqual(j['saved_rows'], [1, 2])
+        self.assertEqual(len(j['created_codes']), 2)
+
+        # Проверяем, что обе записи корректно сохранились в БД
+        conn = get_db_connection()
+        rows = conn.execute(
+            "SELECT * FROM cows WHERE ear_tag IN ('BY 04 TESTBULK1', 'BY 04 TESTBULK2') ORDER BY ear_tag"
+        ).fetchall()
+        conn.close()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]['breed'], 'Голштинская')
+        self.assertEqual(rows[0]['lactation'], 3)
+        self.assertEqual(rows[0]['lactation_days'], 140)
+        self.assertEqual(rows[0]['is_pregnant'], 1)
+        self.assertEqual(rows[0]['gestation_days'], 95)
+        self.assertEqual(rows[1]['lactation'], 1)
+        self.assertEqual(rows[1]['lactation_days'], 18)
+
+        # 24.3 Частичное сохранение: строка 1 валидна, строка 2 имеет противоречие ПВГ и лактации
+        partial_payload = [
+            {
+                'category': 'выбраковка',
+                'reason': 'Мастит хронический (атрофия долей)',
+                'disposal_date': today_str,
+                'ear_tag': 'BY 04 TESTBULK3',
+                'age_group': 'Полновозрастные коровы (2+ лакт.)',
+                'lactation': 4
+            },
+            {
+                'category': 'выбраковка',
+                'reason': 'Мастит хронический (атрофия долей)',
+                'disposal_date': today_str,
+                'ear_tag': 'BY 04 TESTBULKBAD',
+                'age_group': 'Коровы 1-й лактации (первотёлки)',
+                'lactation': 3
+            }
+        ]
+        res_partial = self.client.post(
+            '/add_multiple_cows',
+            json=partial_payload,
+            headers={'X-CSRFToken': csrf_tok, 'X-Requested-With': 'XMLHttpRequest'}
+        )
+        self.assertEqual(res_partial.status_code, 200)
+        jp = res_partial.get_json()
+        self.assertFalse(jp['success'])
+        self.assertTrue(jp['partial'])
+        self.assertEqual(jp['added_count'], 1)
+        self.assertEqual(jp['skipped_count'], 1)
+        self.assertEqual(jp['saved_rows'], [1])
+        self.assertEqual(jp['errors'][0]['row'], 2)
+
+        conn = get_db_connection()
+        bad_row = conn.execute("SELECT id FROM cows WHERE ear_tag = 'BY 04 TESTBULKBAD'").fetchone()
+        self.assertIsNone(bad_row)
+        conn.execute("DELETE FROM cows WHERE ear_tag IN ('BY 04 TESTBULK1', 'BY 04 TESTBULK2', 'BY 04 TESTBULK3')")
+        conn.execute("DELETE FROM audit_logs WHERE action = 'CREATE_BATCH' AND details LIKE '%Пакетно добавлено%'")
+        conn.commit()
+        conn.close()
+        self.logout()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
