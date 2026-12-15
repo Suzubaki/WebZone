@@ -34,6 +34,8 @@ NON_PREGNANT_AGE_GROUPS = frozenset({
     'Мертворождённые / Аборты',
 })
 
+NON_MILK_YIELD_AGE_GROUPS = NON_COW_AGE_GROUPS
+
 _ADULT_COW_GROUPS = [
     'Новотельные коровы (0–30 дн DIM)',
     'Коровы 1-й лактации (первотёлки)',
@@ -396,6 +398,11 @@ def validate_cow_payload(data, today_date=None):
             errors.append(f'Животные группы «{age_group}» не могут быть стельными.')
         is_pregnant_val = 0
         gestation_days = 0
+
+    if age_group in NON_MILK_YIELD_AGE_GROUPS:
+        if milk_yield is not None and milk_yield > 0:
+            errors.append(f'Для группы «{age_group}» удой не указывается (нелактирующая группа).')
+        milk_yield = None
 
     compat_err = check_reason_age_group_compatibility(reason, age_group)
     if compat_err:

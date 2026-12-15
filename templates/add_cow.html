@@ -180,6 +180,7 @@
                                         <div class="col-md-3">
                                             <label for="milk_yield" class="form-label fw-semibold" data-field="milk_yield">Удой (кг)</label>
                                             <input type="number" step="1" class="form-control cow-milk" id="milk_yield" name="milk_yield" data-field="milk_yield" min="0" value="{{ cow_fd.get('milk_yield', '') if cow_fd else '' }}" placeholder="кг">
+                                            <div class="form-text small cow-milk-hint"></div>
                                         </div>
                                     </div>
                                 </div>
@@ -583,6 +584,29 @@ $(document).ready(function() {
         }
     }
 
+    function isGroupNonMilkYield(grpLower) {
+        return (
+            grpLower.indexOf('телят') !== -1 ||
+            grpLower.indexOf('молодняк') !== -1 ||
+            grpLower.indexOf('бычки') !== -1 ||
+            grpLower.indexOf('нетел') !== -1
+        );
+    }
+
+    function syncCardMilkAvailability($card) {
+        var grp = ($card.find('.cow-age-group').val() || '').toLowerCase();
+        var blocked = isGroupNonMilkYield(grp);
+        var $milk = $card.find('.cow-milk');
+        var $milkHint = $card.find('.cow-milk-hint');
+        if (blocked) {
+            $milk.val('').prop('disabled', true).addClass('bg-light').attr('placeholder', 'Не прим.');
+            $milkHint.html('<span class="text-muted">Удой не указывается</span>');
+        } else {
+            $milk.prop('disabled', false).removeClass('bg-light').attr('placeholder', 'кг');
+            $milkHint.html('');
+        }
+    }
+
     function updateCardLactationPhase($card, opts) {
         opts = opts || {};
         var grp = ($card.find('.cow-age-group').val() || '').toLowerCase();
@@ -592,6 +616,7 @@ $(document).ready(function() {
         var $badge = $card.find('.cow-dim-badge');
 
         syncCardPregnancyAvailability($card);
+        syncCardMilkAvailability($card);
 
         if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1) {
             $badge.html('<span class="badge bg-success-subtle text-success border border-success-subtle">Молодняк (нелактирующее)</span>');
@@ -707,6 +732,7 @@ $(document).ready(function() {
         var isPregBlocked = $card.find('.cow-pregnant').prop('disabled');
         var gestVal = isPregBlocked ? '' : ($card.find('.cow-gestation').val() || '').trim();
         var isPreg = !isPregBlocked && ($card.find('.cow-pregnant').is(':checked') || (parseInt(gestVal, 10) > 0));
+        var milkBlocked = $card.find('.cow-milk').prop('disabled');
         return {
             form_mode: 'cow',
             category: ($card.find('.cow-category').val() || '').trim(),
@@ -718,7 +744,7 @@ $(document).ready(function() {
             lactation: ($card.find('.cow-lactation').val() || '').trim(),
             lactation_days: ($card.find('.cow-dim').val() || '').trim(),
             weight: ($card.find('.cow-weight').val() || '').trim(),
-            milk_yield: ($card.find('.cow-milk').val() || '').trim(),
+            milk_yield: milkBlocked ? '' : ($card.find('.cow-milk').val() || '').trim(),
             is_pregnant: isPreg ? 1 : 0,
             gestation_days: isPreg ? gestVal : '',
             notes: ($card.find('.cow-notes').val() || '').trim()

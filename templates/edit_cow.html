@@ -95,6 +95,7 @@
                         <div class="col-md-6">
                             <label for="milk_yield" class="form-label fw-semibold">Удой за посл. лактацию (кг)</label>
                             <input type="number" step="1" class="form-control" id="milk_yield" name="milk_yield" min="0" value="{{ cow.milk_yield or '' }}" placeholder="кг">
+                            <div class="form-text small" id="milkHint"></div>
                         </div>
 
                         <!-- Выбытие стельной коровы -->
@@ -226,6 +227,23 @@ $(document).ready(function() {
         }
     }
 
+    function syncMilkAvailability() {
+        var grp = ($('#age_group').val() || '').toLowerCase();
+        var blocked = (
+            grp.indexOf('телят') !== -1 ||
+            grp.indexOf('молодняк') !== -1 ||
+            grp.indexOf('бычки') !== -1 ||
+            grp.indexOf('нетел') !== -1
+        );
+        if (blocked) {
+            $('#milk_yield').val('').prop('disabled', true).addClass('bg-light').attr('placeholder', 'Не применяется');
+            $('#milkHint').html('<span class="text-muted">Удой для этой категории не указывается</span>');
+        } else {
+            $('#milk_yield').prop('disabled', false).removeClass('bg-light').attr('placeholder', 'кг');
+            $('#milkHint').html('');
+        }
+    }
+
     function updateLactationPhase(opts) {
         opts = opts || {};
         var grp = ($('#age_group').val() || '').toLowerCase();
@@ -235,6 +253,7 @@ $(document).ready(function() {
         var $dim = $('#lactation_days');
 
         syncPregnancyAvailability();
+        syncMilkAvailability();
         
         if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1) {
             $badge.html('<span class="badge bg-success-subtle text-success border border-success-subtle">Молодняк (нелактирующее)</span>');

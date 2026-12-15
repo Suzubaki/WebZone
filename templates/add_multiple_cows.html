@@ -326,6 +326,19 @@ $(document).ready(function() {
             $row.find('.row-gestation').prop('disabled', false);
         }
 
+        var milkBlocked = (
+            grp.indexOf('телят') !== -1 ||
+            grp.indexOf('молодняк') !== -1 ||
+            grp.indexOf('бычки') !== -1 ||
+            grp.indexOf('нетел') !== -1
+        );
+        var $milk = $row.find('.row-milk');
+        if (milkBlocked) {
+            $milk.val('').prop('disabled', true).addClass('bg-light').attr('placeholder', 'Удой — не прим.');
+        } else {
+            $milk.prop('disabled', false).removeClass('bg-light').attr('placeholder', 'Удой, кг');
+        }
+
         if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1 || grp.indexOf('нетел') !== -1) {
             $lact.prop('readonly', true).addClass('bg-light').attr({ min: 0, max: 20, placeholder: '0' }).val('0');
             $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('');
@@ -530,6 +543,7 @@ $(document).ready(function() {
         var pregBlocked = $row.find('.row-pregnant').prop('disabled');
         var gestVal = pregBlocked ? '' : ($row.find('.row-gestation').val() || '').trim();
         var isPreg = !pregBlocked && ($row.find('.row-pregnant').is(':checked') || (parseInt(gestVal, 10) > 0));
+        var milkBlocked = $row.find('.row-milk').prop('disabled');
         return {
             form_mode: 'cow',
             category: ($row.find('.row-category').val() || '').trim(),
@@ -541,7 +555,7 @@ $(document).ready(function() {
             lactation: ($row.find('.row-lactation').val() || '').trim(),
             lactation_days: ($row.find('.row-dim').val() || '').trim(),
             weight: ($row.find('.row-weight').val() || '').trim(),
-            milk_yield: ($row.find('.row-milk').val() || '').trim(),
+            milk_yield: milkBlocked ? '' : ($row.find('.row-milk').val() || '').trim(),
             is_pregnant: isPreg ? 1 : 0,
             gestation_days: isPreg ? gestVal : '',
             notes: ($row.find('.row-notes').val() || '').trim()

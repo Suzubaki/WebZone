@@ -2340,6 +2340,91 @@ class CattleSystemTestCase(unittest.TestCase):
         conn.close()
         self.logout()
 
+    # 28. ЗАПРЕТ УДОЯ ДЛЯ НЕЛАКТИРУЮЩИХ КАТЕГОРИЙ (ТЕЛЯТА, МОЛОДНЯК, НЕТЕЛИ, БЫЧКИ)
+    def test_28_non_milk_yield_age_groups_restriction(self):
+        from config import today_local
+        from domain import NON_MILK_YIELD_AGE_GROUPS, validate_cow_payload
+
+        today_str = today_local().strftime('%Y-%m-%d')
+        for blocked_group in (
+            'Телята (до 6 мес.)',
+            'Ремонтный молодняк (6–18 мес.)',
+            'Нетели (>18 мес.)',
+            'Бычки на откорме',
+        ):
+            self.assertIn(blocked_group, NON_MILK_YIELD_AGE_GROUPS)
+            _, errs = validate_cow_payload({
+                'category': 'выбраковка',
+                'reason': 'Травмы конечностей',
+                'disposal_date': today_str,
+                'age_group': blocked_group,
+                'lactation': 0,
+                'milk_yield': 5500,
+                'is_pregnant': 0,
+            }, today_date=today_local())
+            self.assertTrue(any('удой не указывается' in e for e in errs), f"Ожидалась ошибка удоя для {blocked_group}")
+
+            cleaned_zero, errs_zero = validate_cow_payload({
+                'category': 'выбраковка',
+                'reason': 'Травмы конечностей',
+                'disposal_date': today_str,
+                'age_group': blocked_group,
+                'lactation': 0,
+                'milk_yield': '0',
+                'is_pregnant': 0,
+            }, today_date=today_local())
+            self.assertEqual(errs_zero, [])
+            self.assertIsNone(cleaned_zero['milk_yield'])
+
+        for allowed_group, lact_val in (
+            ('Новотельные коровы (0–30 дн DIM)', 1),
+            ('Коровы 1-й лактации (первотёлки)', 1),
+            ('Полновозрастные коровы (2+ лакт.)', 3),
+            ('Сухостойные коровы', 2),
+        ):
+            cleaned_ok, errs_ok = validate_cow_payload({
+                'category': 'выбраковка',
+                'reason': 'Мастит',
+                'disposal_date': today_str,
+                'age_group': allowed_group,
+                'lactation': lact_val,
+                'milk_yield': 6200,
+                'is_pregnant': 0,
+            }, today_date=today_local())
+            self.assertEqual(errs_ok, [])
+            self.assertEqual(cleaned_ok['milk_yield'], 6200.0)
+
+        self.login('farm1', 'Farm1Test#123')
+        res_get = self.client.get('/add_cow')
+        self.assertEqual(res_get.status_code, 200)
+        self.assertIn('syncCardMilkAvailability', res_get.data.decode('utf-8'))
+
+        res_bulk = self.client.get('/add_multiple_cows')
+        self.assertEqual(res_bulk.status_code, 200)
+        self.assertIn('Удой — не прим.', res_bulk.data.decode('utf-8'))
+
+        csrf_tok = self._extract_csrf(res_get.data)
+        res_bad = self.client.post('/add_cow', data={
+            'csrf_token': csrf_tok,
+            'form_mode': 'cow',
+            'category': 'выбраковка',
+            'reason': 'Травмы конечностей',
+            'disposal_date': today_str,
+            'ear_tag': 'BYHEIFERMILK28',
+            'age_group': 'Нетели (>18 мес.)',
+            'lactation': '0',
+            'milk_yield': '5000',
+            'is_pregnant': '1',
+            'gestation_days': '180',
+        }, follow_redirects=False)
+        self.assertEqual(res_bad.status_code, 200)
+        self.assertIn('удой не указывается', res_bad.data.decode('utf-8'))
+
+        conn = get_db_connection()
+        self.assertIsNone(conn.execute("SELECT id FROM cows WHERE ear_tag = 'BYHEIFERMILK28'").fetchone())
+        conn.close()
+        self.logout()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
