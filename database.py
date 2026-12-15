@@ -503,8 +503,26 @@ def init_db():
     cursor.execute("SELECT COUNT(*) as cnt FROM disposal_reasons")
     reasons_count = cursor.fetchone()['cnt']
 
-    target_catalog_ver = 2
+    target_catalog_ver = 3
     if reasons_count == 0 or catalog_ver < target_catalog_ver:
+        if catalog_ver < 3 and reasons_count > 0:
+            obsolete_reasons = [
+                ('выбраковка', 'Мастит хронический (атрофия долей)'),
+                ('выбраковка', 'Субклинический / рецидивирующий мастит'),
+                ('выбраковка', 'Болезни копытец и суставов (хромота)'),
+                ('выбраковка', 'Ламинит / пододерматит / язва подошвы копытца'),
+                ('выбраковка', 'Болезнь Мортелларо (пальцевой дерматит)'),
+                ('санитарный', 'Травма конечностей (перелом)'),
+                ('санитарный', 'Гнойно-катаральный мастит'),
+                ('санитарный', 'Гангренозный / гнойно-некротический мастит'),
+                ('санитарный', 'Обширная флегмона / гнойный артрит копытного сустава'),
+                ('санитарный', 'Некробактериоз (тяжёлое поражение конечностей / органов)'),
+            ]
+            for obs_cat, obs_name in obsolete_reasons:
+                cursor.execute(
+                    "DELETE FROM disposal_reasons WHERE category = ? AND name = ?",
+                    (obs_cat, obs_name)
+                )
         for cat, reasons in Config.DISPOSAL_CATEGORIES.items():
             for reason in reasons:
                 cursor.execute('''

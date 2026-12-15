@@ -1997,7 +1997,7 @@ class CattleSystemTestCase(unittest.TestCase):
             {
                 'form_mode': 'cow',
                 'category': 'выбраковка',
-                'reason': 'Мастит хронический (атрофия долей)',
+                'reason': 'Мастит',
                 'disposal_date': today_str,
                 'ear_tag': 'BY 04 TESTBULK1',
                 'age_group': 'Полновозрастные коровы (2+ лакт.)',
@@ -2058,7 +2058,7 @@ class CattleSystemTestCase(unittest.TestCase):
         partial_payload = [
             {
                 'category': 'выбраковка',
-                'reason': 'Мастит хронический (атрофия долей)',
+                'reason': 'Мастит',
                 'disposal_date': today_str,
                 'ear_tag': 'BY 04 TESTBULK3',
                 'age_group': 'Полновозрастные коровы (2+ лакт.)',
@@ -2066,7 +2066,7 @@ class CattleSystemTestCase(unittest.TestCase):
             },
             {
                 'category': 'выбраковка',
-                'reason': 'Мастит хронический (атрофия долей)',
+                'reason': 'Мастит',
                 'disposal_date': today_str,
                 'ear_tag': 'BY 04 TESTBULKBAD',
                 'age_group': 'Коровы 1-й лактации (первотёлки)',
@@ -2095,6 +2095,86 @@ class CattleSystemTestCase(unittest.TestCase):
         conn.commit()
         conn.close()
         self.logout()
+
+    # 25. ОБЪЕДИНЕНИЕ МАСТИТОВ В «МАСТИТ» И БОЛЕЗНЕЙ КОПЫТЕЦ В «ТРАВМЫ КОНЕЧНОСТЕЙ»
+    def test_25_consolidated_mastitis_and_limb_reasons(self):
+        from domain import classify_pathology_system
+        from database import get_reasons_for_category
+
+        self.assertEqual(classify_pathology_system('Мастит'), 'Болезни вымени (маститы)')
+        self.assertEqual(classify_pathology_system('Травмы конечностей'), 'Конечности и травматизм')
+
+        self.login('farm1', 'Farm1Test#123')
+        for cat in ('выбраковка', 'санитарный'):
+            res = self.client.get(f'/get_reasons/{cat}')
+            self.assertEqual(res.status_code, 200)
+            reasons = res.get_json()
+            self.assertIn('Мастит', reasons)
+            self.assertIn('Травмы конечностей', reasons)
+            for forbidden in (
+                'Мастит хронический (атрофия долей)',
+                'Субклинический / рецидивирующий мастит',
+                'Гнойно-катаральный мастит',
+                'Гангренозный / гнойно-некротический мастит',
+                'Болезни копытец и суставов (хромота)',
+                'Ламинит / пододерматит / язва подошвы копытца',
+                'Болезнь Мортелларо (пальцевой дерматит)',
+                'Травма конечностей (перелом)',
+                'Обширная флегмона / гнойный артрит копытного сустава',
+                'Некробактериоз (тяжёлое поражение конечностей / органов)',
+            ):
+                self.assertNotIn(forbidden, reasons)
+        self.logout()
+
+        # Проверяем миграцию существующей БД с v2 до v3 с сохранением пользовательских причин
+        saved_db = Config.DATABASE
+        with tempfile.TemporaryDirectory() as td:
+            db_v2 = os.path.join(td, 'reasons_v2.db')
+            Config.DATABASE = db_v2
+            reset_connection_state()
+            try:
+                conn = sqlite3.connect(db_v2)
+                conn.execute('''
+                    CREATE TABLE disposal_reasons (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        category TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        is_active INTEGER DEFAULT 1,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE(category, name)
+                    )
+                ''')
+                conn.execute('''
+                    CREATE TABLE system_settings (
+                        key TEXT PRIMARY KEY,
+                        value TEXT,
+                        description TEXT,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                ''')
+                conn.execute("INSERT INTO system_settings (key, value) VALUES ('reasons_catalog_version', '2')")
+                conn.execute("INSERT INTO disposal_reasons (category, name, is_active) VALUES ('выбраковка', 'Мастит хронический (атрофия долей)', 1)")
+                conn.execute("INSERT INTO disposal_reasons (category, name, is_active) VALUES ('выбраковка', 'Ламинит / пододерматит / язва подошвы копытца', 1)")
+                conn.execute("INSERT INTO disposal_reasons (category, name, is_active) VALUES ('санитарный', 'Гнойно-катаральный мастит', 1)")
+                conn.execute("INSERT INTO disposal_reasons (category, name, is_active) VALUES ('выбраковка', 'Своя причина хозяйства', 1)")
+                conn.commit()
+                conn.close()
+
+                init_db()
+
+                cul_names = get_reasons_for_category('выбраковка')
+                san_names = get_reasons_for_category('санитарный')
+                self.assertIn('Мастит', cul_names)
+                self.assertIn('Травмы конечностей', cul_names)
+                self.assertIn('Своя причина хозяйства', cul_names)
+                self.assertNotIn('Мастит хронический (атрофия долей)', cul_names)
+                self.assertNotIn('Ламинит / пододерматит / язва подошвы копытца', cul_names)
+                self.assertIn('Мастит', san_names)
+                self.assertIn('Травмы конечностей', san_names)
+                self.assertNotIn('Гнойно-катаральный мастит', san_names)
+            finally:
+                Config.DATABASE = saved_db
+                reset_connection_state()
 
 
 if __name__ == '__main__':

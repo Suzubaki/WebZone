@@ -836,7 +836,7 @@ def download_import_template():
     today_s = datetime.now().strftime('%Y-%m-%d')
     ws.append(['падёж', 'Острая тимпания', today_s, '7701', 3, 520.5, 'Заключение ветврача'])
     ws.append(['выбраковка', 'Агалактия', today_s, '7702', 4, 480.0, 'Низкая продуктивность'])
-    ws.append(['санитарный', 'Травма конечностей', today_s, '7703', 2, 510.0, 'Травма в секции'])
+    ws.append(['санитарный', 'Травмы конечностей', today_s, '7703', 2, 510.0, 'Травма в секции'])
 
     for cell in ws[1]:
         cell.font = openpyxl.styles.Font(bold=True, color="FFFFFF")

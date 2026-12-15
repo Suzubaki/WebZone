@@ -198,7 +198,7 @@
                     <form method="POST" action="{{ url_for('add_multiple_cows') }}" class="mt-3 p-3 bg-light rounded-3 border">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <label for="cows_data" class="form-label small fw-semibold">Данные в формате JSON</label>
-                        <textarea class="form-control form-control-sm font-monospace mb-2" id="cows_data" name="cows_data" rows="5" placeholder='[{"category": "выбраковка", "reason": "Мастит хронический (атрофия долей)", "disposal_date": "{{ today }}", "age_group": "Полновозрастные коровы (2+ лакт.)", "lactation": 3}]' required>{{ raw_cows_data or '' }}</textarea>
+                        <textarea class="form-control form-control-sm font-monospace mb-2" id="cows_data" name="cows_data" rows="5" placeholder='[{"category": "выбраковка", "reason": "Мастит", "disposal_date": "{{ today }}", "age_group": "Полновозрастные коровы (2+ лакт.)", "lactation": 3}]' required>{{ raw_cows_data or '' }}</textarea>
                         <div class="text-end">
                             <button type="submit" class="btn btn-sm btn-outline-primary">
                                 <i class="bi bi-upload me-1"></i> Загрузить JSON
