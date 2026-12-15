@@ -12,6 +12,7 @@ import openpyxl
 from config import Config, today_local
 from database import get_db_connection, log_audit_event, run_write_transaction
 from domain import (
+    NON_PREGNANT_AGE_GROUPS,
     compute_lactation_phase,
     normalize_date,
     validate_cow_payload,
@@ -752,6 +753,8 @@ def import_cows():
                     lact_val = int(str(raw_lact).strip())
                 age_group = _infer_age_group_from_import(rea_low, notes_low, lact_val)
                 is_preg = 1 if ('сухосто' in age_group.lower() or 'нетел' in age_group.lower() or 'стельн' in rea_low) else 0
+                if age_group in NON_PREGNANT_AGE_GROUPS:
+                    is_preg = 0
                 gest_days = (210 if 'сухосто' in age_group.lower() else 180) if is_preg else 0
 
                 cleaned_cow, errs_cow = validate_cow_payload({

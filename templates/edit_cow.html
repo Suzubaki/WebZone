@@ -98,7 +98,7 @@
                         </div>
 
                         <!-- Выбытие стельной коровы -->
-                        <div class="col-12 p-3 rounded bg-light border border-secondary-subtle mt-2">
+                        <div class="col-12 p-3 rounded bg-light border border-secondary-subtle mt-2" id="pregnancyBox">
                             <h6 class="fw-bold text-dark mb-1 d-flex align-items-center gap-2">
                                 <i class="bi bi-suit-heart-fill text-danger"></i> Стельность взрослой коровы
                             </h6>
@@ -119,6 +119,9 @@
                                         <span class="input-group-text">дн.</span>
                                     </div>
                                 </div>
+                            </div>
+                            <div class="small text-muted mt-2 d-none" id="pregnancyBlockedNote">
+                                <i class="bi bi-info-circle me-1"></i>Для выбранной категории (телята, молодняк до 18 мес., новотельные или бычки) стельность невозможна.
                             </div>
                         </div>
                         
@@ -202,6 +205,27 @@ $(document).ready(function() {
         }
     }
 
+    function syncPregnancyAvailability() {
+        var grp = ($('#age_group').val() || '').toLowerCase();
+        var blocked = (
+            grp.indexOf('телят') !== -1 ||
+            grp.indexOf('молодняк') !== -1 ||
+            grp.indexOf('бычки') !== -1 ||
+            grp.indexOf('новотел') !== -1
+        );
+        if (blocked) {
+            $('#is_pregnant').prop('checked', false).prop('disabled', true);
+            $('#gestation_days').val('').prop('disabled', true);
+            $('#pregnancyBox').addClass('opacity-75');
+            $('#pregnancyBlockedNote').removeClass('d-none');
+        } else {
+            $('#is_pregnant').prop('disabled', false);
+            $('#gestation_days').prop('disabled', false);
+            $('#pregnancyBox').removeClass('opacity-75');
+            $('#pregnancyBlockedNote').addClass('d-none');
+        }
+    }
+
     function updateLactationPhase(opts) {
         opts = opts || {};
         var grp = ($('#age_group').val() || '').toLowerCase();
@@ -209,6 +233,8 @@ $(document).ready(function() {
         var $badge = $('#lactationPhaseBadge');
         var $lact = $('#lactation');
         var $dim = $('#lactation_days');
+
+        syncPregnancyAvailability();
         
         if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1) {
             $badge.html('<span class="badge bg-success-subtle text-success border border-success-subtle">Молодняк (нелактирующее)</span>');

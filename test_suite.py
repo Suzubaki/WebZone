@@ -2176,6 +2176,87 @@ class CattleSystemTestCase(unittest.TestCase):
                 Config.DATABASE = saved_db
                 reset_connection_state()
 
+    # 26. ЗАПРЕТ СТЕЛЬНОСТИ ДЛЯ ОТДЕЛЬНЫХ КАТЕГОРИЙ СКОТА (БЫЧКИ, ТЕЛЯТА, МОЛОДНЯК, НОВОТЕЛЬНЫЕ)
+    def test_26_non_pregnant_age_groups_restriction(self):
+        from config import today_local
+        from domain import NON_PREGNANT_AGE_GROUPS, validate_cow_payload
+
+        today_str = today_local().strftime('%Y-%m-%d')
+        for blocked_group in (
+            'Бычки на откорме',
+            'Телята (до 6 мес.)',
+            'Ремонтный молодняк (6–18 мес.)',
+            'Новотельные коровы (0–30 дн DIM)',
+        ):
+            self.assertIn(blocked_group, NON_PREGNANT_AGE_GROUPS)
+            lact_val = 1 if 'Новотельные' in blocked_group else 0
+            _, errs = validate_cow_payload({
+                'category': 'выбраковка',
+                'reason': 'Травмы конечностей',
+                'disposal_date': today_str,
+                'age_group': blocked_group,
+                'lactation': lact_val,
+                'is_pregnant': 1,
+                'gestation_days': 90,
+            }, today_date=today_local())
+            self.assertTrue(any('не могут быть стельными' in e for e in errs), f"Ожидалась ошибка стельности для {blocked_group}")
+
+            cleaned_ok, errs_ok = validate_cow_payload({
+                'category': 'выбраковка',
+                'reason': 'Травмы конечностей',
+                'disposal_date': today_str,
+                'age_group': blocked_group,
+                'lactation': lact_val,
+                'is_pregnant': 0,
+            }, today_date=today_local())
+            self.assertEqual(errs_ok, [])
+            self.assertEqual(cleaned_ok['is_pregnant'], 0)
+
+        for allowed_group, lact_val in (
+            ('Нетели (>18 мес.)', 0),
+            ('Коровы 1-й лактации (первотёлки)', 1),
+            ('Полновозрастные коровы (2+ лакт.)', 3),
+            ('Сухостойные коровы', 2),
+        ):
+            cleaned_alw, errs_alw = validate_cow_payload({
+                'category': 'выбраковка',
+                'reason': 'Мастит',
+                'disposal_date': today_str,
+                'age_group': allowed_group,
+                'lactation': lact_val,
+                'is_pregnant': 1,
+                'gestation_days': 180,
+            }, today_date=today_local())
+            self.assertEqual(errs_alw, [])
+            self.assertEqual(cleaned_alw['is_pregnant'], 1)
+
+        # HTTP POST проверка на /add_cow и наличие UI-блокировки на формах
+        self.login('farm1', 'Farm1Test#123')
+        res_get = self.client.get('/add_cow')
+        self.assertEqual(res_get.status_code, 200)
+        self.assertIn('syncCardPregnancyAvailability', res_get.data.decode('utf-8'))
+
+        csrf_tok = self._extract_csrf(res_get.data)
+        res_bad = self.client.post('/add_cow', data={
+            'csrf_token': csrf_tok,
+            'form_mode': 'cow',
+            'category': 'санитарный',
+            'reason': 'Травмы конечностей',
+            'disposal_date': today_str,
+            'ear_tag': 'BYBULLPREG26',
+            'age_group': 'Бычки на откорме',
+            'lactation': '0',
+            'is_pregnant': '1',
+            'gestation_days': '120',
+        }, follow_redirects=False)
+        self.assertEqual(res_bad.status_code, 200)
+        self.assertIn('не могут быть стельными', res_bad.data.decode('utf-8'))
+
+        conn = get_db_connection()
+        self.assertIsNone(conn.execute("SELECT id FROM cows WHERE ear_tag = 'BYBULLPREG26'").fetchone())
+        conn.close()
+        self.logout()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

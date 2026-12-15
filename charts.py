@@ -8,6 +8,7 @@ from domain import (
     PATHOLOGY_RULES,
     PATHOLOGY_SYSTEM_NAMES,
     NON_COW_AGE_GROUPS,
+    NON_PREGNANT_AGE_GROUPS,
     classify_pathology_system,
     normalize_age_group,
     normalize_date,
@@ -276,7 +277,7 @@ def get_dashboard_full_data(user_type='admin', farm_name=None, period=None, cust
         if norm_grp not in _non_adult_for_preg:
             adult_cows_total += 1
         g_days = c['gestation_days'] or 0
-        if c['is_pregnant'] == 1 or g_days > 0 or 'стельн' in reason_lower:
+        if norm_grp not in NON_PREGNANT_AGE_GROUPS and (c['is_pregnant'] == 1 or g_days > 0 or 'стельн' in reason_lower):
             pregnant_cows.append(c)
             if g_days > 0:
                 gest_sum += g_days

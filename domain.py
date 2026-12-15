@@ -26,6 +26,14 @@ NON_COW_AGE_GROUPS = frozenset({
     'Мертворождённые / Аборты'
 })
 
+NON_PREGNANT_AGE_GROUPS = frozenset({
+    'Телята (до 6 мес.)',
+    'Ремонтный молодняк (6–18 мес.)',
+    'Бычки на откорме',
+    'Новотельные коровы (0–30 дн DIM)',
+    'Мертворождённые / Аборты',
+})
+
 MIN_VALID_DATE = date(1990, 1, 1)
 
 
@@ -280,6 +288,12 @@ def validate_cow_payload(data, today_date=None):
     elif age_group == 'Сухостойные коровы':
         if lactation is not None and lactation < 1:
             errors.append('Для группы «Сухостойные коровы» номер лактации должен быть 1 или выше (до первого отёла выбирайте «Нетели (>18 мес.)»).')
+
+    if age_group in NON_PREGNANT_AGE_GROUPS:
+        if is_pregnant_val == 1 or (gestation_days and gestation_days > 0):
+            errors.append(f'Животные группы «{age_group}» не могут быть стельными.')
+        is_pregnant_val = 0
+        gestation_days = 0
 
     ear_tag = (data.get('ear_tag') or '').strip()[:50] or None
     breed = (data.get('breed') or '').strip()[:80] or Config.DEFAULT_BREED

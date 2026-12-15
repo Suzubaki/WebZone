@@ -290,6 +290,20 @@ $(document).ready(function() {
         if (lactEl) lactEl.setCustomValidity('');
         if (dimEl) dimEl.setCustomValidity('');
 
+        var pregBlocked = (
+            grp.indexOf('телят') !== -1 ||
+            grp.indexOf('молодняк') !== -1 ||
+            grp.indexOf('бычки') !== -1 ||
+            grp.indexOf('новотел') !== -1
+        );
+        if (pregBlocked) {
+            $row.find('.row-pregnant').prop('checked', false).prop('disabled', true);
+            $row.find('.row-gestation').val('').prop('disabled', true);
+        } else {
+            $row.find('.row-pregnant').prop('disabled', false);
+            $row.find('.row-gestation').prop('disabled', false);
+        }
+
         if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1 || grp.indexOf('нетел') !== -1) {
             $lact.prop('readonly', true).addClass('bg-light').attr({ min: 0, max: 20, placeholder: '0' }).val('0');
             $dim.prop('readonly', true).addClass('bg-light').attr('max', 1500).val('');
@@ -491,8 +505,9 @@ $(document).ready(function() {
     }
 
     function extractRowPayload($row) {
-        var gestVal = ($row.find('.row-gestation').val() || '').trim();
-        var isPreg = $row.find('.row-pregnant').is(':checked') || (parseInt(gestVal, 10) > 0);
+        var pregBlocked = $row.find('.row-pregnant').prop('disabled');
+        var gestVal = pregBlocked ? '' : ($row.find('.row-gestation').val() || '').trim();
+        var isPreg = !pregBlocked && ($row.find('.row-pregnant').is(':checked') || (parseInt(gestVal, 10) > 0));
         return {
             form_mode: 'cow',
             category: ($row.find('.row-category').val() || '').trim(),

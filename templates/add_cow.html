@@ -185,7 +185,7 @@
                                 </div>
 
                                 <!-- Секция 4: Материнская стельность -->
-                                <div class="p-3 bg-light rounded-3 border border-primary-subtle mb-4">
+                                <div class="p-3 bg-light rounded-3 border border-primary-subtle mb-4 cow-pregnancy-box">
                                     <div class="d-flex align-items-center gap-2 mb-2">
                                         <i class="bi bi-suit-heart-fill text-danger fs-5"></i>
                                         <span class="fw-bold text-dark">Материнская стельность на дату выбытия</span>
@@ -206,6 +206,9 @@
                                                 <span class="input-group-text bg-white small text-muted">дн.</span>
                                             </div>
                                         </div>
+                                    </div>
+                                    <div class="small text-muted mt-2 d-none cow-pregnancy-blocked-note">
+                                        <i class="bi bi-info-circle me-1"></i>Для выбранной категории (телята, молодняк до 18 мес., новотельные или бычки) стельность невозможна.
                                     </div>
                                 </div>
 
@@ -527,6 +530,36 @@ $(document).ready(function() {
         }
     }
 
+    function isGroupNonPregnant(grpLower) {
+        return (
+            grpLower.indexOf('телят') !== -1 ||
+            grpLower.indexOf('молодняк') !== -1 ||
+            grpLower.indexOf('бычки') !== -1 ||
+            grpLower.indexOf('новотел') !== -1
+        );
+    }
+
+    function syncCardPregnancyAvailability($card) {
+        var grp = ($card.find('.cow-age-group').val() || '').toLowerCase();
+        var blocked = isGroupNonPregnant(grp);
+        var $box = $card.find('.cow-pregnancy-box');
+        var $chk = $card.find('.cow-pregnant');
+        var $gest = $card.find('.cow-gestation');
+        var $note = $card.find('.cow-pregnancy-blocked-note');
+
+        if (blocked) {
+            $chk.prop('checked', false).prop('disabled', true);
+            $gest.val('').prop('disabled', true);
+            $box.addClass('opacity-75');
+            $note.removeClass('d-none');
+        } else {
+            $chk.prop('disabled', false);
+            $gest.prop('disabled', false);
+            $box.removeClass('opacity-75');
+            $note.addClass('d-none');
+        }
+    }
+
     function updateCardLactationPhase($card, opts) {
         opts = opts || {};
         var grp = ($card.find('.cow-age-group').val() || '').toLowerCase();
@@ -534,6 +567,8 @@ $(document).ready(function() {
         var $dim = $card.find('.cow-dim');
         var dimVal = $dim.val();
         var $badge = $card.find('.cow-dim-badge');
+
+        syncCardPregnancyAvailability($card);
 
         if (grp.indexOf('телят') !== -1 || grp.indexOf('молодняк') !== -1 || grp.indexOf('бычки') !== -1) {
             $badge.html('<span class="badge bg-success-subtle text-success border border-success-subtle">Молодняк (нелактирующее)</span>');
@@ -646,8 +681,9 @@ $(document).ready(function() {
     }
 
     function extractCardPayload($card) {
-        var gestVal = ($card.find('.cow-gestation').val() || '').trim();
-        var isPreg = $card.find('.cow-pregnant').is(':checked') || (parseInt(gestVal, 10) > 0);
+        var isPregBlocked = $card.find('.cow-pregnant').prop('disabled');
+        var gestVal = isPregBlocked ? '' : ($card.find('.cow-gestation').val() || '').trim();
+        var isPreg = !isPregBlocked && ($card.find('.cow-pregnant').is(':checked') || (parseInt(gestVal, 10) > 0));
         return {
             form_mode: 'cow',
             category: ($card.find('.cow-category').val() || '').trim(),
