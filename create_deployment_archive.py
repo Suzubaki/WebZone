@@ -16,6 +16,8 @@ def create_archive():
                 if (
                     file in skip_files
                     or file.endswith('.zip')
+                    or file.endswith('.lock')
+                    or file.endswith('.pre_restore_bak')
                     or '.db' in file
                     or file.endswith('.sqlite')
                 ):

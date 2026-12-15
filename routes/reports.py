@@ -1,11 +1,10 @@
 # routes/reports.py - Генерация отраслевых и ведомственных отчётов (РБ)
 import io
-from datetime import datetime
 from flask import (
     Blueprint, render_template, request, session, 
     send_file, Response, flash, redirect, url_for
 )
-from config import Config
+from config import Config, now_local, today_local
 from database import get_db_connection, get_setting
 from domain import normalize_date
 from matrix_report import generate_matrix_excel_report
@@ -23,7 +22,7 @@ reports_bp = Blueprint('reports', __name__)
 
 
 def _normalize_report_dates(start_raw, end_raw):
-    now = datetime.now()
+    now = now_local()
     default_start = now.replace(day=1).strftime('%Y-%m-%d')
     default_end = now.strftime('%Y-%m-%d')
     start_date = normalize_date(start_raw) or default_start
@@ -191,4 +190,4 @@ def generate_original_excel():
     out = io.BytesIO()
     wb.save(out)
     out.seek(0)
-    return send_file(out, download_name=f"svodka_{datetime.now().strftime('%Y-%m-%d')}.xlsx", as_attachment=True, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    return send_file(out, download_name=f"svodka_{today_local().strftime('%Y-%m-%d')}.xlsx", as_attachment=True, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

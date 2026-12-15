@@ -1,11 +1,9 @@
 # charts.py - Генерация данных для графиков Chart.js, аналитики, ПВГ и алертов (РБ)
 import sqlite3
-from functools import lru_cache
 from datetime import datetime, timedelta
 from database import get_db_connection, get_all_settings
-from config import Config
+from config import Config, now_local
 from domain import (
-    PATHOLOGY_RULES,
     PATHOLOGY_SYSTEM_NAMES,
     NON_COW_AGE_GROUPS,
     NON_PREGNANT_AGE_GROUPS,
@@ -32,7 +30,7 @@ def get_dashboard_full_data(user_type='admin', farm_name=None, period=None, cust
     """
     conn = get_db_connection()
     cursor = conn.cursor()
-    now = datetime.now()
+    now = now_local()
     f_cond, f_params = _farm_filter_sql(user_type, farm_name)
 
     # 0. Автоопределение периода (EXISTS останавливается на первой найденной строке)
@@ -1195,7 +1193,7 @@ def get_anomaly_alerts(user_type='admin', farm_name=None):
     conn = get_db_connection()
     cursor = conn.cursor()
     alerts = []
-    now = datetime.now()
+    now = now_local()
     all_settings = get_all_settings()
     an = Config.DEFAULT_ANALYTICS_PARAMS
 

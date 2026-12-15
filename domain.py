@@ -2,7 +2,7 @@
 import math
 from datetime import date, datetime
 from functools import lru_cache
-from config import Config
+from config import Config, today_local
 
 # Классификация диагнозов по системам органов и патологиям (ветеринарный стандарт РБ)
 PATHOLOGY_RULES = [
@@ -319,7 +319,7 @@ def validate_cow_payload(data, today_date=None):
     Валидирует и нормализует данные карточки выбытия КРС.
     Возвращает (cleaned_dict, errors_list).
     """
-    today_dt = today_date or date.today()
+    today_dt = today_date or today_local()
     errors = []
 
     category = (data.get('category') or '').strip().lower()
@@ -441,7 +441,7 @@ def validate_stillborn_payload(data, today_date=None):
     Валидирует и нормализует данные акта мертворождения / аборта.
     Возвращает (cleaned_dict, errors_list).
     """
-    today_dt = today_date or date.today()
+    today_dt = today_date or today_local()
     errors = []
 
     raw_date = data.get('event_date') if data.get('event_date') is not None else data.get('disposal_date')

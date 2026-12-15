@@ -16,21 +16,16 @@
 3. В разделе **Web** на PythonAnywhere:
    - В поле **Source code** укажите: `/home/<ваш-логин>/WEB`
    - В поле **Working directory** укажите: `/home/<ваш-логин>/WEB`
-   - Откройте файл конфигурации **WSGI** (ссылка на странице Web) и вставьте:
+   - Откройте файл конфигурации **WSGI** (ссылка на странице Web) и подключите готовый `pythonanywhere_wsgi.py` (он сам определяет рабочий каталог проекта без жёстко прописанных путей):
      ```python
-     import sys
      import os
+     import runpy
 
-     path = '/home/<ваш-логин>/WEB'
-     if path not in sys.path:
-         sys.path.insert(0, path)
-
-     os.chdir(path)
-
-     # Рекомендуется задать постоянный SECRET_KEY в окружении или использовать instance/.secret_key
+     # Опционально задайте постоянный SECRET_KEY в окружении:
      # os.environ.setdefault('SECRET_KEY', '<ваш-сгенерированный-ключ>')
 
-     from app import app as application
+     wsgi_globals = runpy.run_path(os.path.expanduser('~/WEB/pythonanywhere_wsgi.py'))
+     application = wsgi_globals['application']
      ```
 4. Нажмите зелёную кнопку **Reload <ваш-логин>.pythonanywhere.com**.
 5. Войдите под пользователем `admin`. Все учётные записи ферм и их пароли создаются, изменяются и выдаются исключительно администратором через меню **Администрирование → Пользователи ферм / Создать аккаунт**.

@@ -9,7 +9,7 @@ from config import Config
 from database import get_db_connection, log_audit_event, get_all_settings, invalidate_settings_cache, run_write_transaction
 from backup import create_db_backup_bytes, restore_db_from_upload
 from scheduled_backup import get_backup_dir, is_valid_backup_filename, list_saved_backups, maybe_run_auto_backup
-from .auth import login_required, admin_required
+from .auth import admin_required
 
 logger = logging.getLogger('cattle_app')
 admin_bp = Blueprint('admin', __name__)

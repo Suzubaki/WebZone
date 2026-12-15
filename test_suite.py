@@ -375,11 +375,14 @@ class CattleSystemTestCase(unittest.TestCase):
         self.assertNotEqual(self.app.secret_key, 'novaya-pripyat-secret-key-2026')
         self.assertGreaterEqual(len(self.app.secret_key), 32)
 
-        # 8.1b HTTPS-куки автоматически получают Secure (и SameSite=None в cross-site iframe)
+        # 8.1b HTTPS-куки автоматически получают Secure и SameSite=Lax, а также CSP и HSTS
         res_https = self.client.get('/login', headers={'X-Forwarded-Proto': 'https', 'Sec-Fetch-Site': 'cross-site'})
         cookies_https = ' '.join(res_https.headers.getlist('Set-Cookie'))
         self.assertIn('Secure', cookies_https)
-        self.assertIn('SameSite=None', cookies_https)
+        self.assertIn('SameSite=Lax', cookies_https)
+        self.assertNotIn('SameSite=None', cookies_https)
+        self.assertIn('Content-Security-Policy', res_https.headers)
+        self.assertIn('Strict-Transport-Security', res_https.headers)
         self.assertNotIn('X-XSS-Protection', res_https.headers)
 
         # 8.2 Блокировка брутфорса только по IP (без DoS по username)
@@ -918,12 +921,12 @@ class CattleSystemTestCase(unittest.TestCase):
         self.assertFalse(hasattr(auth_routes, '_failed_logins'))
         clear_all_rate_limits()
 
-        # Проверяем запись блокировки входа в SQLite auth_lockouts
+        # Проверяем запись блокировки входа в SQLite auth_lockouts (по паре IP + логин)
         for _ in range(5):
             self.login('admin', 'wrong_pass_sqlite', remote_addr='10.20.0.1')
         conn = get_db_connection()
         cur = conn.cursor()
-        cur.execute("SELECT fail_count, locked_until FROM auth_lockouts WHERE ip = '10.20.0.1'")
+        cur.execute("SELECT fail_count, locked_until FROM auth_lockouts WHERE ip = '10.20.0.1::admin'")
         lock_row = cur.fetchone()
         conn.close()
         self.assertIsNotNone(lock_row)
@@ -2422,6 +2425,248 @@ class CattleSystemTestCase(unittest.TestCase):
 
         conn = get_db_connection()
         self.assertIsNone(conn.execute("SELECT id FROM cows WHERE ear_tag = 'BYHEIFERMILK28'").fetchone())
+        conn.close()
+        self.logout()
+
+    # 29. ПРОДАКШН-УСИЛЕНИЕ: БЭКАП, МЕЖПРОЦЕССНАЯ БЛОКИРОВКА, GET RATE LIMIT, АТОМАРНОСТЬ UPDATE И PROXYFIX
+    def test_29_production_hardening_fixes(self):
+        from backup import restore_db_from_upload
+        from database import db_process_lock
+        from werkzeug.datastructures import FileStorage
+        from app import clear_all_rate_limits
+
+        # 29.1 Проверка отклонения неполной/поддельной БД при восстановлении
+        with tempfile.TemporaryDirectory() as td:
+            bad_db = os.path.join(td, 'bad.sqlite')
+            c_bad = sqlite3.connect(bad_db)
+            c_bad.execute('CREATE TABLE cows (id INTEGER PRIMARY KEY)')
+            c_bad.execute('CREATE TABLE users (id INTEGER PRIMARY KEY)')
+            c_bad.commit()
+            c_bad.close()
+
+            with open(bad_db, 'rb') as f:
+                fs = FileStorage(stream=io.BytesIO(f.read()), filename='bad.sqlite')
+            ok, msg = restore_db_from_upload(fs, username='admin', ip_address='127.0.0.1')
+            self.assertFalse(ok)
+            self.assertIn('отсутствуют обязательные таблицы', msg)
+
+        # 29.2 Проверка реентерабельности db_process_lock (shared + nested)
+        with db_process_lock(exclusive=False):
+            with db_process_lock(exclusive=False):
+                self.assertTrue(True)
+
+        # 29.3 ProxyFix не доверяет X-Forwarded-Host по умолчанию (x_host=0)
+        res_host = self.client.get('/login', headers={'X-Forwarded-Host': 'evil.example.com', 'Host': 'localhost'})
+        self.assertEqual(res_host.status_code, 200)
+        self.assertNotIn('evil.example.com', res_host.data.decode('utf-8'))
+
+        # 29.4 Ограничение тяжёлых GET-запросов (/dashboard) при ENABLE_TEST_RATELIMIT=1
+        self.login('farm1', 'Farm1Test#123')
+        clear_all_rate_limits()
+        saved_rl_env = os.environ.get('ENABLE_TEST_RATELIMIT')
+        os.environ['ENABLE_TEST_RATELIMIT'] = '1'
+        try:
+            get_statuses = []
+            for _ in range(42):
+                r_g = self.client.get('/dashboard', environ_base={'REMOTE_ADDR': '10.88.0.1'})
+                get_statuses.append(r_g.status_code)
+            self.assertIn(429, get_statuses)
+        finally:
+            if saved_rl_env is None:
+                os.environ.pop('ENABLE_TEST_RATELIMIT', None)
+            else:
+                os.environ['ENABLE_TEST_RATELIMIT'] = saved_rl_env
+            clear_all_rate_limits()
+        self.logout()
+
+        # 29.5 Проверка атомарной защиты фермы в edit_cow и edit_stillborn
+        self.login('farm2', 'Farm2Test#123')
+        res_f2 = self.client.post('/add_cow', data={
+            'csrf_token': self.get_csrf_token('/add_cow'),
+            'form_mode': 'cow',
+            'category': 'выбраковка',
+            'reason': 'Мастит',
+            'disposal_date': '2026-03-01',
+            'ear_tag': 'BYFARM2ONLY',
+            'age_group': 'Полновозрастные коровы (2+ лакт.)',
+            'lactation': '3',
+        }, follow_redirects=False)
+        self.assertEqual(res_f2.status_code, 302)
+        conn = get_db_connection()
+        f2_id = conn.execute("SELECT id FROM cows WHERE ear_tag = 'BYFARM2ONLY'").fetchone()['id']
+        conn.close()
+        self.logout()
+
+        self.login('farm1', 'Farm1Test#123')
+        res_cross_edit = self.client.post(f'/edit_cow/{f2_id}', data={
+            'csrf_token': self.get_csrf_token('/cows'),
+            'category': 'выбраковка',
+            'reason': 'Травмы конечностей',
+            'disposal_date': '2026-03-01',
+            'age_group': 'Полновозрастные коровы (2+ лакт.)',
+            'lactation': '3',
+        }, follow_redirects=True)
+        self.assertEqual(res_cross_edit.status_code, 200)
+        self.assertIn('нет прав', res_cross_edit.data.decode('utf-8'))
+        conn = get_db_connection()
+        row_check = conn.execute("SELECT reason FROM cows WHERE id = ?", (f2_id,)).fetchone()
+        self.assertEqual(row_check['reason'], 'Мастит')
+        conn.execute("DELETE FROM cows WHERE id = ?", (f2_id,))
+        conn.commit()
+        conn.close()
+        self.logout()
+
+    # 30. ФАБРИКА CREATE_APP, ИЗОЛЯЦИЯ БЛОКИРОВОК НА ОБЩЕМ IP, ВАЛИДАЦИЯ СХЕМЫ БЭКАПА И CHECK/ТРИГГЕРЫ В МИГРАЦИИ
+    def test_30_audit_remaining_fixes(self):
+        from app import create_app
+        from backup import create_db_backup_bytes, restore_db_from_upload
+        from database import SCHEMA_VERSION, init_db, reset_connection_state
+        from routes import auth as auth_routes
+        from werkzeug.datastructures import FileStorage
+
+        # 30.1 Фабрика приложения create_app создаёт изолированные экземпляры
+        isolated_app = create_app({'TESTING': True, 'CUSTOM_AUDIT_MARKER': 'ok_factory'})
+        self.assertEqual(isolated_app.config.get('CUSTOM_AUDIT_MARKER'), 'ok_factory')
+        self.assertIsNot(isolated_app, self.app)
+        with isolated_app.test_client() as iso_cli:
+            self.assertEqual(iso_cli.get('/login').status_code, 200)
+
+        # 30.2 Блокировка входа привязана к паре (IP + логин): сосед за общим NAT IP и другой IP не блокируются
+        auth_routes.clear_all_auth_lockouts()
+        try:
+            for _ in range(5):
+                res_fail = self.login('admin', 'wrong_pwd_nat', remote_addr='10.77.0.1')
+                self.assertEqual(res_fail.status_code, 200)
+
+            res_locked = self.login('admin', 'AdminTest#123', remote_addr='10.77.0.1')
+            self.assertEqual(res_locked.status_code, 429)
+
+            # Пользователь farm1 с того же общего IP 10.77.0.1 входит успешно
+            res_neighbor = self.login('farm1', 'Farm1Test#123', remote_addr='10.77.0.1', follow_redirects=False)
+            self.assertEqual(res_neighbor.status_code, 302)
+            self.logout()
+
+            # Сам admin с другого IP 10.77.0.2 также не заблокирован (нет username-DoS)
+            res_other_ip = self.login('admin', 'AdminTest#123', remote_addr='10.77.0.2', follow_redirects=False)
+            self.assertEqual(res_other_ip.status_code, 302)
+            self.logout()
+        finally:
+            auth_routes.clear_all_auth_lockouts()
+
+        # 30.3 Восстановление бэкапа проверяет версию схемы (PRAGMA user_version) и структуру disposal_reasons
+        bak_bytes, _ = create_db_backup_bytes()
+        with tempfile.TemporaryDirectory() as td:
+            future_db = os.path.join(td, 'future.sqlite')
+            with open(future_db, 'wb') as f:
+                f.write(bak_bytes)
+            cf = sqlite3.connect(future_db)
+            cf.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 5}")
+            cf.commit()
+            cf.close()
+            with open(future_db, 'rb') as f:
+                ok_fut, msg_fut = restore_db_from_upload(FileStorage(stream=io.BytesIO(f.read()), filename='future.sqlite'), username='admin')
+            self.assertFalse(ok_fut)
+            self.assertIn('Версия схемы', msg_fut)
+
+            broken_reasons_db = os.path.join(td, 'broken_reasons.sqlite')
+            with open(broken_reasons_db, 'wb') as f:
+                f.write(bak_bytes)
+            cb = sqlite3.connect(broken_reasons_db)
+            cb.execute("DROP TABLE disposal_reasons")
+            cb.execute("CREATE TABLE disposal_reasons (id INTEGER PRIMARY KEY)")
+            cb.commit()
+            cb.close()
+            with open(broken_reasons_db, 'rb') as f:
+                ok_br, msg_br = restore_db_from_upload(FileStorage(stream=io.BytesIO(f.read()), filename='broken_reasons.sqlite'), username='admin')
+            self.assertFalse(ok_br)
+            self.assertIn('disposal_reasons', msg_br)
+
+        # 30.4 Миграция _migrate_fk_on_delete_set_null сохраняет CHECK-ограничения и триггеры
+        saved_db = Config.DATABASE
+        with tempfile.TemporaryDirectory() as td:
+            mig_db = os.path.join(td, 'legacy_check_trigger.sqlite')
+            Config.DATABASE = mig_db
+            reset_connection_state()
+            try:
+                cm = sqlite3.connect(mig_db)
+                cm.execute('''
+                    CREATE TABLE users (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username TEXT UNIQUE NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        user_type TEXT NOT NULL,
+                        farm_name TEXT,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                ''')
+                cm.execute('''
+                    CREATE TABLE cows (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        cow_id TEXT NOT NULL,
+                        farm_name TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        disposal_date DATE NOT NULL,
+                        weight REAL,
+                        created_by INTEGER,
+                        updated_by INTEGER,
+                        UNIQUE(cow_id),
+                        CHECK (weight IS NULL OR weight >= 0),
+                        FOREIGN KEY (created_by) REFERENCES users(id),
+                        FOREIGN KEY (updated_by) REFERENCES users(id)
+                    )
+                ''')
+                cm.execute('''
+                    CREATE TRIGGER trg_cows_audit_marker AFTER INSERT ON cows
+                    BEGIN
+                        UPDATE cows SET reason = reason WHERE id = NEW.id;
+                    END
+                ''')
+                cm.commit()
+                cm.close()
+
+                init_db()
+
+                cm2 = sqlite3.connect(mig_db)
+                ddl = cm2.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='cows'").fetchone()[0]
+                trig = cm2.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name='trg_cows_audit_marker'").fetchone()
+                cm2.close()
+                self.assertIn('ON DELETE SET NULL', ddl.upper())
+                self.assertIn('CHECK', ddl.upper())
+                self.assertIn('UNIQUE', ddl.upper())
+                self.assertIsNotNone(trig)
+            finally:
+                Config.DATABASE = saved_db
+                reset_connection_state()
+
+        # 30.5 Атомарный DELETE не позволяет удалить чужую запись другой ферме
+        self.login('farm2', 'Farm2Test#123')
+        res_f2 = self.client.post('/add_cow', data={
+            'csrf_token': self.get_csrf_token('/add_cow'),
+            'form_mode': 'cow',
+            'category': 'выбраковка',
+            'reason': 'Мастит',
+            'disposal_date': '2026-03-01',
+            'ear_tag': 'BYDELF2',
+            'age_group': 'Полновозрастные коровы (2+ лакт.)',
+            'lactation': '3',
+        }, follow_redirects=False)
+        self.assertEqual(res_f2.status_code, 302)
+        conn = get_db_connection()
+        f2_del_id = conn.execute("SELECT id FROM cows WHERE ear_tag = 'BYDELF2'").fetchone()['id']
+        conn.close()
+        self.logout()
+
+        self.login('farm1', 'Farm1Test#123')
+        res_del_denied = self.client.post(
+            f'/delete_cow/{f2_del_id}',
+            headers={'X-CSRFToken': self.get_csrf_token('/cows'), 'X-Requested-With': 'XMLHttpRequest'}
+        )
+        self.assertEqual(res_del_denied.status_code, 404)
+        conn = get_db_connection()
+        self.assertIsNotNone(conn.execute("SELECT id FROM cows WHERE id = ?", (f2_del_id,)).fetchone())
+        conn.execute("DELETE FROM cows WHERE id = ?", (f2_del_id,))
+        conn.commit()
         conn.close()
         self.logout()
 

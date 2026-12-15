@@ -1,10 +1,7 @@
 # fill_original_excel.py
-import sqlite3
 import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill
-from datetime import datetime
-from config import Config
-from database import get_db_connection, get_setting
+from database import get_db_connection
 from domain import sanitize_spreadsheet_cell
 
 def generate_official_template_excel():

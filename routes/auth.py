@@ -1,5 +1,4 @@
 # routes/auth.py - Аутентификация и управление пользователями (закрытая система)
-import sqlite3
 import time
 from functools import wraps
 from flask import Blueprint, abort, render_template, request, redirect, url_for, flash, session
@@ -11,7 +10,7 @@ from auth import (
 
 auth_bp = Blueprint('auth', __name__)
 
-# Брутфорс-защита: хранение неудачных попыток входа по IP строго в SQLite (общая между воркерами WSGI)
+# Брутфорс-защита: хранение неудачных попыток входа по паре (IP + логин) строго в SQLite (общая между воркерами WSGI)
 _FAILED_WINDOW_SEC = 600
 
 
@@ -20,12 +19,19 @@ def clear_all_auth_lockouts():
     run_write_transaction(lambda _conn, cur: cur.execute('DELETE FROM auth_lockouts'))
 
 
-def _check_auth_lockout(client_ip):
+def _auth_lockout_key(client_ip, username=''):
+    clean_ip = (client_ip or '127.0.0.1').strip()
+    clean_user = (username or '').strip().lower()[:80]
+    return f"{clean_ip}::{clean_user}"
+
+
+def _check_auth_lockout(client_ip, username=''):
     now = time.time()
+    lock_key = _auth_lockout_key(client_ip, username)
     conn = get_db_connection()
     try:
         cur = conn.cursor()
-        cur.execute('SELECT fail_count, last_attempt, locked_until FROM auth_lockouts WHERE ip = ?', (client_ip,))
+        cur.execute('SELECT fail_count, last_attempt, locked_until FROM auth_lockouts WHERE ip = ?', (lock_key,))
         row = cur.fetchone()
     finally:
         conn.close()
@@ -38,18 +44,19 @@ def _check_auth_lockout(client_ip):
         run_write_transaction(
             lambda _conn, c: c.execute(
                 'DELETE FROM auth_lockouts WHERE ip = ? AND locked_until <= ?',
-                (client_ip, now)
+                (lock_key, now)
             )
         )
     return False, 0
 
 
-def _record_failed_auth(client_ip):
+def _record_failed_auth(client_ip, username=''):
     now = time.time()
+    lock_key = _auth_lockout_key(client_ip, username)
 
     def _tx_fail(_conn, cur):
         cur.execute('DELETE FROM auth_lockouts WHERE last_attempt < ? AND locked_until <= ?', (now - _FAILED_WINDOW_SEC, now))
-        cur.execute('SELECT fail_count, last_attempt FROM auth_lockouts WHERE ip = ?', (client_ip,))
+        cur.execute('SELECT fail_count, last_attempt FROM auth_lockouts WHERE ip = ?', (lock_key,))
         row = cur.fetchone()
         if not row or (now - row['last_attempt'] > _FAILED_WINDOW_SEC):
             count = 1
@@ -71,13 +78,14 @@ def _record_failed_auth(client_ip):
                 fail_count = excluded.fail_count,
                 last_attempt = excluded.last_attempt,
                 locked_until = excluded.locked_until
-        ''', (client_ip, count, now, locked_until))
+        ''', (lock_key, count, now, locked_until))
 
     run_write_transaction(_tx_fail)
 
 
-def _clear_failed_auth(client_ip):
-    run_write_transaction(lambda _conn, cur: cur.execute('DELETE FROM auth_lockouts WHERE ip = ?', (client_ip,)))
+def _clear_failed_auth(client_ip, username=''):
+    lock_key = _auth_lockout_key(client_ip, username)
+    run_write_transaction(lambda _conn, cur: cur.execute('DELETE FROM auth_lockouts WHERE ip = ?', (lock_key,)))
 
 
 def login_required(f):
@@ -118,14 +126,14 @@ def login():
         password = request.form.get('password', '')
         client_ip = request.remote_addr or '127.0.0.1'
 
-        locked, wait_sec = _check_auth_lockout(client_ip)
+        locked, wait_sec = _check_auth_lockout(client_ip, username)
         if locked:
-            flash(f'Слишком много неверных попыток авторизации с вашего IP. Повторите через {wait_sec} сек.', 'danger')
+            flash(f'Слишком много неверных попыток входа для этой учётной записи с вашего IP. Повторите через {wait_sec} сек.', 'danger')
             return render_template('login.html'), 429
 
         user = authenticate_user(username, password)
         if user:
-            _clear_failed_auth(client_ip)
+            _clear_failed_auth(client_ip, username)
 
             session.clear()
             session['user_id'] = user.id
@@ -154,7 +162,7 @@ def login():
             flash(f'Добро пожаловать, {user.username}!', 'success')
             return redirect(url_for('main.dashboard'))
         else:
-            _record_failed_auth(client_ip)
+            _record_failed_auth(client_ip, username)
             flash('Неверное имя пользователя или пароль', 'danger')
 
     return render_template('login.html')

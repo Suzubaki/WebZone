@@ -1,11 +1,9 @@
 # report_generator.py - Генерация первичных документов АПК Республики Беларусь (Форма 209-АПК, 210-АПК)
-import sqlite3
 import csv
 import io
 import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
-from datetime import datetime
 from config import Config, format_local_dt
 from database import get_db_connection, get_setting
 from domain import format_lactation_or_age, sanitize_spreadsheet_cell

@@ -1,12 +1,11 @@
 # aits_export.py - Экспорт реестра выбытия скота для ГИС «AITS» (Республика Беларусь)
-import sqlite3
 import csv
 import io
 import re
 import xml.etree.ElementTree as ET
 from xml.dom import minidom
 from datetime import datetime
-from config import Config
+from config import Config, now_local
 from database import get_db_connection, get_setting
 from domain import sanitize_spreadsheet_cell
 
@@ -130,7 +129,7 @@ def generate_aits_xml_registry(start_date, end_date, farm_name=None):
     
     root = ET.Element('AitsDisposalRegistry', {
         'version': '1.0',
-        'generatedAt': datetime.now().isoformat(),
+        'generatedAt': now_local().isoformat(),
         'unp': unp,
         'organization': org_name
     })

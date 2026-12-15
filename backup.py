@@ -1,18 +1,14 @@
 # backup.py - Модуль резервного копирования и восстановления базы данных
-import contextlib
 import logging
 import os
 import tempfile
 import shutil
 import sqlite3
-from datetime import datetime
-try:
-    import fcntl
-except ImportError:
-    fcntl = None
 from config import Config, now_local
 from database import (
+    SCHEMA_VERSION,
     _write_lock,
+    db_process_lock,
     log_audit_event,
     init_db,
     reset_connection_state,
@@ -48,22 +44,6 @@ def _remove_db_and_sidecars(db_path, ignore_errors=False):
                     raise
 
 
-@contextlib.contextmanager
-def _restore_process_lock(db_dir):
-    """Межпроцессная блокировка восстановления БД (защита от гонок между WSGI-воркерами)."""
-    if fcntl is None:
-        yield
-        return
-    os.makedirs(db_dir, exist_ok=True)
-    lock_path = os.path.join(db_dir, '.restore.lock')
-    with open(lock_path, 'a+', encoding='utf-8') as lock_file:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-
-
 def create_db_backup_bytes():
     """
     Создает целостную резервную копию базы данных SQLite с использованием SQLite Online Backup API.
@@ -85,8 +65,9 @@ def create_db_backup_bytes():
     os.close(tmp_fd)
 
     try:
-        with _write_lock:
-            _sqlite_online_backup(source_db_path, tmp_path)
+        with db_process_lock(exclusive=False):
+            with _write_lock:
+                _sqlite_online_backup(source_db_path, tmp_path)
         with open(tmp_path, 'rb') as f:
             file_bytes = f.read()
     finally:
@@ -99,8 +80,8 @@ def restore_db_from_upload(upload_file, username=None, ip_address=None):
     """
     Безопасное восстановление базы данных из загруженного файла .db/.sqlite:
     - проверка размера и заголовка SQLite;
-    - полная проверка целостности (PRAGMA integrity_check) и обязательных таблиц;
-    - блокировка записи (_write_lock) на время замены;
+    - полная проверка целостности (PRAGMA integrity_check), версии схемы и структуры таблиц;
+    - межпроцессная и внутрипроцессная блокировка записи (db_process_lock + _write_lock);
     - аварийная резервная копия текущей БД через SQLite Online Backup API (с учётом WAL);
     - восстановление через SQLite Online Backup API и гарантированный откат при сбое.
     """
@@ -132,7 +113,7 @@ def restore_db_from_upload(upload_file, username=None, ip_address=None):
         os.close(tmp_fd)
         upload_file.save(temp_path)
 
-        # Проверяем целостность и наличие обязательных таблиц до захвата блокировки записи
+        # Проверяем целостность, версию схемы и структуру обязательных таблиц до захвата блокировки записи
         test_conn = sqlite3.connect(temp_path, timeout=15.0)
         try:
             test_cursor = test_conn.cursor()
@@ -141,15 +122,44 @@ def restore_db_from_upload(upload_file, username=None, ip_address=None):
             if not check_result or check_result[0] != 'ok':
                 return False, 'Файл резервной копии поврежден (PRAGMA integrity_check failed)'
 
+            test_cursor.execute("PRAGMA user_version")
+            ver_row = test_cursor.fetchone()
+            backup_schema_ver = int(ver_row[0] or 0) if ver_row else 0
+            if backup_schema_ver > SCHEMA_VERSION:
+                return False, (
+                    f'Версия схемы резервной копии ({backup_schema_ver}) новее поддерживаемой '
+                    f'текущей версией приложения ({SCHEMA_VERSION})'
+                )
+
             test_cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
             tables = {r[0] for r in test_cursor.fetchall()}
+
+            required_tables = {'cows', 'users', 'disposal_reasons', 'audit_logs', 'system_settings'}
+            missing_tables = sorted(required_tables - tables)
+            if missing_tables:
+                return False, f"В резервной копии отсутствуют обязательные таблицы: {', '.join(missing_tables)}"
+
+            required_columns_map = {
+                'cows': {'cow_id', 'farm_name', 'category', 'reason', 'disposal_date'},
+                'users': {'id', 'username', 'password_hash', 'user_type'},
+                'disposal_reasons': {'id', 'category', 'name', 'is_active'},
+                'audit_logs': {'id', 'username', 'action', 'entity_type'},
+                'system_settings': {'key', 'value'},
+            }
+            if 'stillbirth_records' in tables:
+                required_columns_map['stillbirth_records'] = {
+                    'id', 'record_code', 'farm_name', 'event_date', 'event_type', 'cause'
+                }
+
+            for tbl_name, req_cols in required_columns_map.items():
+                test_cursor.execute(f"PRAGMA table_info({tbl_name})")
+                existing_cols = {r[1] for r in test_cursor.fetchall()}
+                if not req_cols.issubset(existing_cols):
+                    return False, f'Некорректная структура таблицы {tbl_name} в файле резервной копии'
         finally:
             test_conn.close()
 
-        if 'cows' not in tables or 'users' not in tables:
-            return False, 'В резервной копии отсутствуют обязательные таблицы (cows, users)'
-
-        with _restore_process_lock(db_dir):
+        with db_process_lock(exclusive=True):
             with _write_lock:
                 has_pre_backup = False
                 if os.path.exists(db_path):

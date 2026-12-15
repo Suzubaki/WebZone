@@ -2,7 +2,6 @@
 import csv
 import io
 import json
-from datetime import date, datetime
 from flask import (
     Blueprint, render_template, request, redirect,
     url_for, flash, session, jsonify, send_file
@@ -14,15 +13,11 @@ from database import get_db_connection, log_audit_event, run_write_transaction
 from domain import (
     NON_PREGNANT_AGE_GROUPS,
     REASON_AGE_RULES,
-    compute_lactation_phase,
     normalize_date,
     validate_cow_payload,
     validate_stillborn_payload,
 )
 from cow_queries import (
-    build_age_group_sql,
-    build_lactation_phase_sql,
-    build_pathology_system_sql,
     build_cows_where_clause,
     insert_cow_record,
     insert_stillborn_record,
@@ -156,7 +151,7 @@ def add_cow():
     if not farm_name or farm_name.lower() == 'all':
         flash('Учётная запись не привязана к ферме. Обратитесь к администратору для указания подразделения.', 'danger')
         return redirect(url_for('cows.view_cows'))
-    today_dt = date.today()
+    today_dt = today_local()
     today = today_dt.strftime('%Y-%m-%d')
 
     def _render_add(form_data=None):
@@ -237,7 +232,7 @@ def edit_cow(cow_id):
     """Редактирование записи о корове."""
     user_type = session.get('user_type')
     farm_name = (session.get('farm_name') or '').strip()
-    today_dt = date.today()
+    today_dt = today_local()
     today = today_dt.strftime('%Y-%m-%d')
 
     if user_type != 'admin' and (not farm_name or farm_name.lower() == 'all'):
@@ -293,7 +288,13 @@ def edit_cow(cow_id):
         conn.close()
 
         def _tx_edit(_conn, tx_cursor):
-            tx_cursor.execute('''
+            where_sql = 'WHERE id = ?'
+            where_params = [cow_id]
+            if user_type != 'admin':
+                where_sql += ' AND farm_name = ?'
+                where_params.append(farm_name)
+
+            tx_cursor.execute(f'''
                 UPDATE cows SET
                     category = ?,
                     reason = ?,
@@ -313,14 +314,16 @@ def edit_cow(cow_id):
                     is_stillborn = 0,
                     updated_at = CURRENT_TIMESTAMP,
                     updated_by = ?
-                WHERE id = ?
+                {where_sql}
             ''', (
                 cleaned['category'], cleaned['reason'], cleaned['disposal_date'], cleaned['ear_tag'],
                 cleaned['lactation'], cleaned['lactation_days'], cleaned['lactation_phase'], cleaned['pathology_system'],
                 cleaned['weight'], cleaned['notes'], cleaned['age_group'], cleaned['breed'],
                 cleaned['milk_yield'], cleaned['is_pregnant'],
-                cleaned['gestation_days'], session.get('user_id'), cow_id
+                cleaned['gestation_days'], session.get('user_id'), *where_params
             ))
+            if tx_cursor.rowcount == 0:
+                return False
             log_audit_event(
                 username=session.get('username'),
                 farm_name=cow['farm_name'],
@@ -332,8 +335,12 @@ def edit_cow(cow_id):
                 ip_address=request.remote_addr,
                 cursor=tx_cursor
             )
+            return True
 
-        run_write_transaction(_tx_edit)
+        updated = run_write_transaction(_tx_edit)
+        if not updated:
+            flash('Запись не найдена или у вас нет прав на её редактирование', 'danger')
+            return redirect(url_for('cows.view_cows'))
 
         flash(f'Запись {cow["cow_id"]} успешно обновлена', 'success')
         return redirect(url_for('cows.view_cows'))
@@ -371,7 +378,12 @@ def delete_cow(cow_id):
         if not cow:
             return None
         cow_dict = dict(cow)
-        cursor.execute('DELETE FROM cows WHERE id = ?', (cow_id,))
+        if user_type == 'admin':
+            cursor.execute('DELETE FROM cows WHERE id = ?', (cow_id,))
+        else:
+            cursor.execute('DELETE FROM cows WHERE id = ? AND farm_name = ?', (cow_id, farm_name))
+        if cursor.rowcount == 0:
+            return None
         log_audit_event(
             username=session.get('username'),
             farm_name=cow_dict['farm_name'],
@@ -654,7 +666,7 @@ def import_cows():
     if not farm_name or farm_name.lower() == 'all':
         flash('Учётная запись не привязана к ферме. Обратитесь к администратору.', 'danger')
         return redirect(url_for('cows.view_cows'))
-    today_dt = date.today()
+    today_dt = today_local()
 
     if request.method == 'POST':
         if 'file' not in request.files or not request.files['file'].filename:
@@ -841,7 +853,7 @@ def download_import_template():
     headers = ['Категория (падёж/выбраковка/санитарный)*', 'Причина выбытия*', 'Дата (ГГГГ-ММ-ДД)*', 'Инв./Ушной №', 'Лактация', 'Масса (кг)', 'Примечание']
     ws.append(headers)
 
-    today_s = datetime.now().strftime('%Y-%m-%d')
+    today_s = today_local().strftime('%Y-%m-%d')
     ws.append(['падёж', 'Острая тимпания', today_s, '7701', 3, 520.5, 'Заключение ветврача'])
     ws.append(['выбраковка', 'Агалактия', today_s, '7702', 4, 480.0, 'Низкая продуктивность'])
     ws.append(['санитарный', 'Травмы конечностей', today_s, '7703', 2, 510.0, 'Травма в секции'])

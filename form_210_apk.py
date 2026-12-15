@@ -1,9 +1,7 @@
 # form_210_apk.py - Генерация Типовой формы 210-АПК (Республика Беларусь)
-import sqlite3
 import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
-from datetime import datetime
 from config import Config
 from database import get_db_connection, get_setting
 from domain import format_lactation_or_age, sanitize_spreadsheet_cell

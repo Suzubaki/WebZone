@@ -1,12 +1,20 @@
 # database.py - Работа с базой данных SQLite
+import contextlib
 import logging
 import os
 import random
 import sqlite3
 import threading
 import time
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+import re
 from config import Config
 from domain import classify_pathology_system, compute_lactation_phase
+
+SCHEMA_VERSION = 3
 
 logger = logging.getLogger('cattle_app')
 if not logger.handlers:
@@ -19,9 +27,40 @@ _indexes_checked = False
 _wal_checked_for_db = None
 _init_lock = threading.Lock()
 _write_lock = threading.RLock()
+_thread_lock_state = threading.local()
 _settings_cache = {}
 _settings_cache_db = None
 _settings_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def db_process_lock(exclusive=False):
+    """
+    Межпроцессная блокировка SQLite-операций (fcntl.flock) для многоворкерного WSGI:
+    - exclusive=False (LOCK_SH): параллельные пишущие транзакции (под защитой BEGIN IMMEDIATE),
+      ожидающие завершения эксклюзивного восстановления БД;
+    - exclusive=True (LOCK_EX): эксклюзивная блокировка на время восстановления БД,
+      блокирующая запись из всех других процессов WSGI.
+    """
+    if fcntl is None:
+        yield
+        return
+    depth = getattr(_thread_lock_state, 'depth', 0)
+    if depth > 0:
+        yield
+        return
+    db_dir = os.path.dirname(os.path.abspath(Config.DATABASE)) or '.'
+    os.makedirs(db_dir, exist_ok=True)
+    lock_path = os.path.join(db_dir, '.db_write.lock')
+    lock_mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    with open(lock_path, 'a+', encoding='utf-8') as lock_file:
+        fcntl.flock(lock_file.fileno(), lock_mode)
+        _thread_lock_state.depth = depth + 1
+        try:
+            yield
+        finally:
+            _thread_lock_state.depth = depth
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def invalidate_settings_cache():
@@ -142,34 +181,35 @@ def run_write_transaction(fn, max_attempts=8, base_delay=0.025):
     """
     last_err = None
     for attempt in range(max_attempts):
-        with _write_lock:
-            conn = get_db_connection(isolation_level=None)
-            cursor = conn.cursor()
-            try:
-                cursor.execute('BEGIN IMMEDIATE')
-                result = fn(conn, cursor)
-                cursor.execute('COMMIT')
-                return result
-            except sqlite3.OperationalError as exc:
+        with db_process_lock(exclusive=False):
+            with _write_lock:
+                conn = get_db_connection(isolation_level=None)
+                cursor = conn.cursor()
                 try:
-                    cursor.execute('ROLLBACK')
+                    cursor.execute('BEGIN IMMEDIATE')
+                    result = fn(conn, cursor)
+                    cursor.execute('COMMIT')
+                    return result
+                except sqlite3.OperationalError as exc:
+                    try:
+                        cursor.execute('ROLLBACK')
+                    except Exception:
+                        pass
+                    if not _is_sqlite_lock_error(exc):
+                        raise
+                    last_err = exc
                 except Exception:
-                    pass
-                if not _is_sqlite_lock_error(exc):
+                    try:
+                        cursor.execute('ROLLBACK')
+                    except Exception:
+                        pass
                     raise
-                last_err = exc
-            except Exception:
-                try:
-                    cursor.execute('ROLLBACK')
-                except Exception:
-                    pass
-                raise
-            finally:
-                try:
-                    cursor.close()
-                except Exception:
-                    pass
-                conn.close()
+                finally:
+                    try:
+                        cursor.close()
+                    except Exception:
+                        pass
+                    conn.close()
         time.sleep(base_delay * (2 ** min(attempt, 4)) + random.uniform(0.0, 0.02))
 
     logger.error("Превышено число попыток записи в SQLite (%s): %s", max_attempts, last_err)
@@ -568,6 +608,7 @@ def init_db():
             VALUES (?, ?, ?)
         ''', (k, v, d))
 
+    cursor.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)};")
     conn.commit()
     conn.close()
 
@@ -576,80 +617,134 @@ def init_db():
     optimize_database_indexes()
 
 
+def _extract_check_constraints(ddl_sql):
+    """Извлекает ограничения CHECK (...) из DDL таблицы (внутри CREATE TABLE (...))."""
+    if not ddl_sql:
+        return []
+    open_idx = ddl_sql.find('(')
+    close_idx = ddl_sql.rfind(')')
+    if open_idx == -1 or close_idx <= open_idx:
+        return []
+    body = ddl_sql[open_idx + 1:close_idx]
+    checks = []
+    for m in re.finditer(r'\bCHECK\s*\(', body, flags=re.IGNORECASE):
+        start = m.start()
+        depth = 0
+        end = None
+        for idx in range(m.end() - 1, len(body)):
+            ch = body[idx]
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+                if depth == 0:
+                    end = idx + 1
+                    break
+        if end is not None:
+            checks.append(body[start:end].strip())
+    return checks
+
+
 def _migrate_fk_on_delete_set_null():
     """
     Обновляет внешние ключи created_by/updated_by в существующих таблицах cows и stillbirth_records
-    до ON DELETE SET NULL, сохраняя все существующие (в том числе legacy) колонки и очищая осиротевшие ссылки.
+    до ON DELETE SET NULL, сохраняя существующие колонки, UNIQUE/CHECK-ограничения и триггеры,
+    под защитой межпроцессной блокировки.
     """
-    conn = sqlite3.connect(Config.DATABASE, timeout=15.0, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
-    try:
-        cur.execute('PRAGMA busy_timeout=10000;')
-        for tbl in ('cows', 'stillbirth_records'):
-            cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name = ?", (tbl,))
-            row = cur.fetchone()
-            if not row or not row['sql']:
-                continue
-
-            cur.execute(f"PRAGMA table_info({tbl})")
-            table_info = cur.fetchall()
-            if not table_info:
-                continue
-
-            col_names = [r['name'] for r in table_info]
-            expected_fk_count = sum(1 for c in ('created_by', 'updated_by') if c in col_names)
-            ddl_upper = row['sql'].upper()
-            if expected_fk_count == 0 or ddl_upper.count('ON DELETE SET NULL') >= expected_fk_count:
-                continue
-
-            col_defs = []
-            for r in table_info:
-                cname = r['name']
-                quoted = '"' + cname.replace('"', '""') + '"'
-                ctype = (r['type'] or 'TEXT').strip()
-                if r['pk'] == 1 and ctype.upper() == 'INTEGER':
-                    col_defs.append(f"{quoted} INTEGER PRIMARY KEY AUTOINCREMENT")
-                else:
-                    parts = [quoted, ctype]
-                    if r['notnull']:
-                        parts.append('NOT NULL')
-                    if r['dflt_value'] is not None:
-                        parts.append(f"DEFAULT {r['dflt_value']}")
-                    col_defs.append(' '.join(parts))
-
-            if 'created_by' in col_names:
-                col_defs.append('FOREIGN KEY ("created_by") REFERENCES users (id) ON DELETE SET NULL')
-            if 'updated_by' in col_names:
-                col_defs.append('FOREIGN KEY ("updated_by") REFERENCES users (id) ON DELETE SET NULL')
-
-            create_new_sql = f'CREATE TABLE "{tbl}_new" (\n    ' + ',\n    '.join(col_defs) + '\n)'
-            col_list = ', '.join('"' + c.replace('"', '""') + '"' for c in col_names)
-
-            cur.execute('PRAGMA foreign_keys=OFF;')
-            cur.execute('BEGIN IMMEDIATE;')
+    with db_process_lock(exclusive=True):
+        with _write_lock:
+            conn = sqlite3.connect(Config.DATABASE, timeout=15.0, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
             try:
-                if 'created_by' in col_names:
-                    cur.execute(f'UPDATE "{tbl}" SET created_by = NULL WHERE created_by IS NOT NULL AND created_by NOT IN (SELECT id FROM users)')
-                if 'updated_by' in col_names:
-                    cur.execute(f'UPDATE "{tbl}" SET updated_by = NULL WHERE updated_by IS NOT NULL AND updated_by NOT IN (SELECT id FROM users)')
-                cur.execute(f'DROP TABLE IF EXISTS "{tbl}_new"')
-                cur.execute(create_new_sql)
-                cur.execute(f'INSERT INTO "{tbl}_new" ({col_list}) SELECT {col_list} FROM "{tbl}"')
-                cur.execute(f'DROP TABLE "{tbl}"')
-                cur.execute(f'ALTER TABLE "{tbl}_new" RENAME TO "{tbl}"')
-                cur.execute('COMMIT;')
-            except Exception:
-                try:
-                    cur.execute('ROLLBACK;')
-                except Exception:
-                    pass
-                raise
+                cur.execute('PRAGMA busy_timeout=10000;')
+                for tbl in ('cows', 'stillbirth_records'):
+                    cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name = ?", (tbl,))
+                    row = cur.fetchone()
+                    if not row or not row['sql']:
+                        continue
+
+                    cur.execute(f"PRAGMA table_info({tbl})")
+                    table_info = cur.fetchall()
+                    if not table_info:
+                        continue
+
+                    col_names = [r['name'] for r in table_info]
+                    expected_fk_count = sum(1 for c in ('created_by', 'updated_by') if c in col_names)
+                    ddl_upper = row['sql'].upper()
+                    if expected_fk_count == 0 or ddl_upper.count('ON DELETE SET NULL') >= expected_fk_count:
+                        continue
+
+                    cur.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?", (tbl,))
+                    triggers_sql = [tr['sql'] for tr in cur.fetchall() if tr['sql']]
+
+                    col_defs = []
+                    for r in table_info:
+                        cname = r['name']
+                        quoted = '"' + cname.replace('"', '""') + '"'
+                        ctype = (r['type'] or 'TEXT').strip()
+                        if r['pk'] == 1 and ctype.upper() == 'INTEGER':
+                            col_defs.append(f"{quoted} INTEGER PRIMARY KEY AUTOINCREMENT")
+                        else:
+                            parts = [quoted, ctype]
+                            if r['notnull']:
+                                parts.append('NOT NULL')
+                            if r['dflt_value'] is not None:
+                                parts.append(f"DEFAULT {r['dflt_value']}")
+                            col_defs.append(' '.join(parts))
+
+                    cur.execute(f"PRAGMA index_list({tbl})")
+                    unique_constraints = []
+                    for idx_row in cur.fetchall():
+                        if idx_row['unique'] and idx_row['origin'] == 'u':
+                            idx_name = idx_row['name'].replace('"', '""')
+                            cur.execute(f'PRAGMA index_info("{idx_name}")')
+                            u_cols = [
+                                '"' + ic['name'].replace('"', '""') + '"'
+                                for ic in sorted(cur.fetchall(), key=lambda x: x['seqno'])
+                                if ic['name']
+                            ]
+                            if u_cols:
+                                unique_constraints.append(f"UNIQUE ({', '.join(u_cols)})")
+
+                    check_constraints = _extract_check_constraints(row['sql'])
+
+                    if 'created_by' in col_names:
+                        col_defs.append('FOREIGN KEY ("created_by") REFERENCES users (id) ON DELETE SET NULL')
+                    if 'updated_by' in col_names:
+                        col_defs.append('FOREIGN KEY ("updated_by") REFERENCES users (id) ON DELETE SET NULL')
+                    col_defs.extend(unique_constraints)
+                    col_defs.extend(check_constraints)
+
+                    create_new_sql = f'CREATE TABLE "{tbl}_new" (\n    ' + ',\n    '.join(col_defs) + '\n)'
+                    col_list = ', '.join('"' + c.replace('"', '""') + '"' for c in col_names)
+
+                    cur.execute('PRAGMA foreign_keys=OFF;')
+                    cur.execute('BEGIN IMMEDIATE;')
+                    try:
+                        if 'created_by' in col_names:
+                            cur.execute(f'UPDATE "{tbl}" SET created_by = NULL WHERE created_by IS NOT NULL AND created_by NOT IN (SELECT id FROM users)')
+                        if 'updated_by' in col_names:
+                            cur.execute(f'UPDATE "{tbl}" SET updated_by = NULL WHERE updated_by IS NOT NULL AND updated_by NOT IN (SELECT id FROM users)')
+                        cur.execute(f'DROP TABLE IF EXISTS "{tbl}_new"')
+                        cur.execute(create_new_sql)
+                        cur.execute(f'INSERT INTO "{tbl}_new" ({col_list}) SELECT {col_list} FROM "{tbl}"')
+                        cur.execute(f'DROP TABLE "{tbl}"')
+                        cur.execute(f'ALTER TABLE "{tbl}_new" RENAME TO "{tbl}"')
+                        for trig_sql in triggers_sql:
+                            cur.execute(trig_sql)
+                        cur.execute('COMMIT;')
+                    except Exception:
+                        try:
+                            cur.execute('ROLLBACK;')
+                        except Exception:
+                            pass
+                        raise
+                    finally:
+                        cur.execute('PRAGMA foreign_keys=ON;')
             finally:
-                cur.execute('PRAGMA foreign_keys=ON;')
-    finally:
-        cur.close()
-        conn.close()
+                cur.close()
+                conn.close()
 
 
 def get_all_settings():

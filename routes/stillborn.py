@@ -1,15 +1,13 @@
 # routes/stillborn.py - Специализированный журнал учёта мертворождений и абортов (РБ)
-import os
 import io
-from datetime import date, datetime
 from flask import (
     Blueprint, render_template, request, redirect,
-    url_for, flash, session, jsonify, send_file
+    url_for, flash, session, send_file
 )
 import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 
-from config import Config
+from config import Config, today_local
 from database import get_db_connection, log_audit_event, run_write_transaction, get_setting
 from domain import normalize_date, validate_stillborn_payload, sanitize_spreadsheet_cell
 from cow_queries import insert_stillborn_record
@@ -161,7 +159,7 @@ def add_stillborn():
     if not farm_name or farm_name.lower() == 'all':
         flash('Учётная запись не привязана к ферме. Обратитесь к администратору для указания подразделения.', 'danger')
         return redirect(url_for('stillborn.stillborn_list'))
-    today_dt = date.today()
+    today_dt = today_local()
     today = today_dt.strftime('%Y-%m-%d')
 
     if request.method == 'POST':
@@ -220,7 +218,8 @@ def edit_stillborn(record_id):
     """Редактирование записи о мертворождении/аборте"""
     user_type = session.get('user_type')
     farm_name = (session.get('farm_name') or '').strip()
-    today = datetime.now().strftime('%Y-%m-%d')
+    today_dt = today_local()
+    today = today_dt.strftime('%Y-%m-%d')
 
     if user_type != 'admin' and (not farm_name or farm_name.lower() == 'all'):
         flash('Учётная запись не привязана к ферме. Обратитесь к администратору.', 'danger')
@@ -243,7 +242,7 @@ def edit_stillborn(record_id):
     record = dict(record_row)
     
     if request.method == 'POST':
-        cleaned, errors = validate_stillborn_payload(request.form, today_date=date.today())
+        cleaned, errors = validate_stillborn_payload(request.form, today_date=today_dt)
 
         if errors:
             flash(' '.join(errors), 'danger')
@@ -265,7 +264,13 @@ def edit_stillborn(record_id):
         conn.close()
 
         def _tx_edit_sb(_conn, tx_cursor):
-            tx_cursor.execute('''
+            where_sql = 'WHERE id = ?'
+            where_params = [record_id]
+            if user_type != 'admin':
+                where_sql += ' AND farm_name = ?'
+                where_params.append(farm_name)
+
+            tx_cursor.execute(f'''
                 UPDATE stillbirth_records SET
                     event_date = ?,
                     mother_tag = ?,
@@ -278,13 +283,15 @@ def edit_stillborn(record_id):
                     notes = ?,
                     updated_at = CURRENT_TIMESTAMP,
                     updated_by = ?
-                WHERE id = ?
+                {where_sql}
             ''', (
                 cleaned['event_date'], cleaned['mother_tag'], cleaned['mother_group'],
                 cleaned['event_type'], cleaned['fetus_sex'], cleaned['fetus_weight'],
                 cleaned['gestation_days'], cleaned['cause'],
-                cleaned['notes'], session.get('user_id'), record_id
+                cleaned['notes'], session.get('user_id'), *where_params
             ))
+            if tx_cursor.rowcount == 0:
+                return False
             log_audit_event(
                 username=session.get('username'),
                 farm_name=record['farm_name'],
@@ -296,8 +303,12 @@ def edit_stillborn(record_id):
                 ip_address=request.remote_addr,
                 cursor=tx_cursor
             )
+            return True
 
-        run_write_transaction(_tx_edit_sb)
+        updated = run_write_transaction(_tx_edit_sb)
+        if not updated:
+            flash('Запись не найдена или у вас нет прав на её изменение', 'danger')
+            return redirect(url_for('stillborn.stillborn_list'))
 
         flash(f'Акт {record["record_code"]} успешно сохранён', 'success')
         return redirect(url_for('stillborn.stillborn_list'))
@@ -333,7 +344,12 @@ def delete_stillborn(record_id):
         if not row:
             return None
         rec = dict(row)
-        cursor.execute('DELETE FROM stillbirth_records WHERE id = ?', (record_id,))
+        if user_type == 'admin':
+            cursor.execute('DELETE FROM stillbirth_records WHERE id = ?', (record_id,))
+        else:
+            cursor.execute('DELETE FROM stillbirth_records WHERE id = ? AND farm_name = ?', (record_id, farm_name))
+        if cursor.rowcount == 0:
+            return None
         log_audit_event(
             username=session.get('username'),
             farm_name=rec['farm_name'],
@@ -457,5 +473,5 @@ def export_stillborn_excel():
     out = io.BytesIO()
     wb.save(out)
     out.seek(0)
-    filename = f"reestr_mertvorozhdenij_{datetime.now().strftime('%Y-%m-%d')}.xlsx"
+    filename = f"reestr_mertvorozhdenij_{today_local().strftime('%Y-%m-%d')}.xlsx"
     return send_file(out, download_name=filename, as_attachment=True, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
