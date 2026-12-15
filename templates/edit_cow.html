@@ -307,8 +307,58 @@ $(document).ready(function() {
         }
     }
 
+    var REASON_AGE_RULES = {{ (reason_age_rules or []) | tojson }};
+    var initialCowReason = {{ (cow.reason or '') | tojson }};
+
+    function isReasonCompatibleWithGroup(reason, ageGroup) {
+        if (!reason || !ageGroup) return true;
+        var rLow = reason.toLowerCase();
+        for (var i = 0; i < REASON_AGE_RULES.length; i++) {
+            var rule = REASON_AGE_RULES[i];
+            var matched = false;
+            for (var k = 0; k < rule.keywords.length; k++) {
+                if (rLow.indexOf(rule.keywords[k]) !== -1) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched && rule.allowed_groups.indexOf(ageGroup) === -1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function loadReasons(category, selectedReason) {
+        if (!category) return;
+        var ageGroup = ($('#age_group').val() || '').trim();
+        $.getJSON('/get_reasons/' + encodeURIComponent(category), function(data) {
+            var $reasonSelect = $('#reason');
+            $reasonSelect.empty();
+            var matchFound = false;
+            var compatibleCount = 0;
+            $.each(data, function(index, reason) {
+                if (!isReasonCompatibleWithGroup(reason, ageGroup)) return;
+                compatibleCount += 1;
+                var $opt = $('<option>', { value: reason, text: reason });
+                if (selectedReason && reason === selectedReason) {
+                    $opt.prop('selected', true);
+                    matchFound = true;
+                }
+                $reasonSelect.append($opt);
+            });
+            if (selectedReason && !matchFound && selectedReason === initialCowReason) {
+                var $legacyOpt = $('<option>', { value: selectedReason, text: selectedReason + ' (текущее)' }).prop('selected', true);
+                $reasonSelect.prepend($legacyOpt);
+            } else if (!matchFound && compatibleCount > 0) {
+                $reasonSelect.prepend($('<option>', { value: '', text: 'Выберите причину...' }).prop('selected', true));
+            }
+        });
+    }
+
     $('#age_group').change(function() {
         updateLactationPhase({ fromGroupChange: true });
+        loadReasons($('#category').val(), $('#reason').val());
     });
     $('#lactation').on('input change', function() {
         if ($(this).prop('readonly')) return;
@@ -317,11 +367,13 @@ $(document).ready(function() {
         if (lactVal === 1 && curAg === 'Полновозрастные коровы (2+ лакт.)') {
             $('#age_group').val('Коровы 1-й лактации (первотёлки)');
             updateLactationPhase({ autoSwitchedMsg: 'ПВГ авто: Коровы 1-й лактации' });
+            loadReasons($('#category').val(), $('#reason').val());
             return;
         }
         if (!isNaN(lactVal) && lactVal >= 2 && curAg === 'Коровы 1-й лактации (первотёлки)') {
             $('#age_group').val('Полновозрастные коровы (2+ лакт.)');
             updateLactationPhase({ autoSwitchedMsg: 'ПВГ авто: Полновозрастные (2+)' });
+            loadReasons($('#category').val(), $('#reason').val());
             return;
         }
         syncLactationValidity();
@@ -339,32 +391,8 @@ $(document).ready(function() {
         if (val > 0) $('#is_pregnant').prop('checked', true);
     });
 
-    function loadReasons(category, selectedReason) {
-        if (!category) return;
-        $.getJSON('/get_reasons/' + encodeURIComponent(category), function(data) {
-            var $reasonSelect = $('#reason');
-            $reasonSelect.empty();
-            var matchFound = false;
-            $.each(data, function(index, reason) {
-                var $opt = $('<option>', { value: reason, text: reason });
-                if (selectedReason && reason === selectedReason) {
-                    $opt.prop('selected', true);
-                    matchFound = true;
-                }
-                $reasonSelect.append($opt);
-            });
-            if (selectedReason && !matchFound) {
-                var $legacyOpt = $('<option>', { value: selectedReason, text: selectedReason + ' (текущее)' }).prop('selected', true);
-                $reasonSelect.prepend($legacyOpt);
-            } else if (!selectedReason && data && data.length > 0) {
-                $reasonSelect.val(data[0]);
-            }
-        });
-    }
-
     var currentCat = $('#category').val();
-    var currentReason = {{ (cow.reason or '') | tojson }};
-    loadReasons(currentCat, currentReason);
+    loadReasons(currentCat, initialCowReason);
 
     $('#category').change(function() {
         loadReasons($(this).val(), null);

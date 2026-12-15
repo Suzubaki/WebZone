@@ -34,6 +34,108 @@ NON_PREGNANT_AGE_GROUPS = frozenset({
     'Мертворождённые / Аборты',
 })
 
+_ADULT_COW_GROUPS = [
+    'Новотельные коровы (0–30 дн DIM)',
+    'Коровы 1-й лактации (первотёлки)',
+    'Полновозрастные коровы (2+ лакт.)',
+    'Сухостойные коровы',
+]
+_HEIFER_AND_COW_GROUPS = ['Нетели (>18 мес.)'] + _ADULT_COW_GROUPS
+_FEMALE_POST_CALF_GROUPS = ['Ремонтный молодняк (6–18 мес.)'] + _HEIFER_AND_COW_GROUPS
+
+REASON_AGE_RULES = [
+    {
+        'label': 'болезни телят и новорождённых',
+        'keywords': [
+            'диспепси', 'телят', 'телёнк', 'теленк', 'пупочн', 'омфалофлеб',
+            'беломыш', 'колибактериоз', 'криптоспорид',
+        ],
+        'allowed_groups': ['Телята (до 6 мес.)'],
+    },
+    {
+        'label': 'фримартинизм',
+        'keywords': ['фримартин'],
+        'allowed_groups': ['Телята (до 6 мес.)', 'Ремонтный молодняк (6–18 мес.)'],
+    },
+    {
+        'label': 'отставание в росте молодняка',
+        'keywords': ['отставание в росте', '(молодняк)'],
+        'allowed_groups': [
+            'Телята (до 6 мес.)',
+            'Ремонтный молодняк (6–18 мес.)',
+            'Бычки на откорме',
+        ],
+    },
+    {
+        'label': 'возрастная выбраковка (старше 5 лактаций)',
+        'keywords': ['возрастная выбраковка', 'старше 5 лакт'],
+        'allowed_groups': [
+            'Новотельные коровы (0–30 дн DIM)',
+            'Полновозрастные коровы (2+ лакт.)',
+            'Сухостойные коровы',
+        ],
+    },
+    {
+        'label': 'молочная продуктивность и доение',
+        'keywords': [
+            'агалакти', 'молочн', 'тугодойн',
+            'машинному доен', 'отвислое вымя',
+        ],
+        'allowed_groups': _ADULT_COW_GROUPS,
+    },
+    {
+        'label': 'заболевания вымени и мастит',
+        'keywords': ['мастит', 'вымен', 'соск'],
+        'allowed_groups': _HEIFER_AND_COW_GROUPS,
+    },
+    {
+        'label': 'яловость и бесплодие',
+        'keywords': ['яловост', 'бесплод', 'осеменен'],
+        'allowed_groups': [
+            'Ремонтный молодняк (6–18 мес.)',
+            'Коровы 1-й лактации (первотёлки)',
+            'Полновозрастные коровы (2+ лакт.)',
+        ],
+    },
+    {
+        'label': 'родовые и послеродовые патологии',
+        'keywords': [
+            'патологические роды', 'послеродов', 'родильный парез',
+            'моцерац', 'мацерац', 'матк', 'маточной артерии',
+            'родовых путей', 'после аборта', 'тяжёлого отёла', 'тяжелого отела',
+        ],
+        'allowed_groups': _HEIFER_AND_COW_GROUPS,
+    },
+    {
+        'label': 'гинекологические заболевания самок',
+        'keywords': ['эндометрит', 'гинекологич', 'яичник', 'сальпингит', 'влагалищ'],
+        'allowed_groups': _FEMALE_POST_CALF_GROUPS,
+    },
+    {
+        'label': 'кетоз и синдром лежачей коровы',
+        'keywords': ['кетоз', 'лежачей коровы'],
+        'allowed_groups': _HEIFER_AND_COW_GROUPS,
+    },
+]
+
+
+def check_reason_age_group_compatibility(reason, age_group):
+    """
+    Проверяет совместимость причины выбытия с половозрастной группой (ПВГ).
+    Возвращает сообщение об ошибке (содержит «несовместим») либо None.
+    """
+    r_low = (reason or '').strip().lower()
+    ag = (age_group or '').strip()
+    if not r_low or not ag:
+        return None
+    for rule in REASON_AGE_RULES:
+        if any(kw in r_low for kw in rule['keywords']):
+            if ag not in rule['allowed_groups']:
+                return (
+                    f'Причина «{reason.strip()}» несовместима с половозрастной группой «{ag}».'
+                )
+    return None
+
 MIN_VALID_DATE = date(1990, 1, 1)
 
 
@@ -294,6 +396,10 @@ def validate_cow_payload(data, today_date=None):
             errors.append(f'Животные группы «{age_group}» не могут быть стельными.')
         is_pregnant_val = 0
         gestation_days = 0
+
+    compat_err = check_reason_age_group_compatibility(reason, age_group)
+    if compat_err:
+        errors.append(compat_err)
 
     ear_tag = (data.get('ear_tag') or '').strip()[:50] or None
     breed = (data.get('breed') or '').strip()[:80] or Config.DEFAULT_BREED

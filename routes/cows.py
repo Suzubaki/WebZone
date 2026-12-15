@@ -13,6 +13,7 @@ from config import Config, today_local
 from database import get_db_connection, log_audit_event, run_write_transaction
 from domain import (
     NON_PREGNANT_AGE_GROUPS,
+    REASON_AGE_RULES,
     compute_lactation_phase,
     normalize_date,
     validate_cow_payload,
@@ -171,6 +172,7 @@ def add_cow():
             fetus_sexes=Config.FETUS_SEXES,
             stillborn_causes=Config.STILLBIRTH_CAUSES,
             stillborn_prefill=Config.STILLBORN_PREFILL_MAP,
+            reason_age_rules=REASON_AGE_RULES,
             today=today,
             form_data=form_data or {}
         )
@@ -284,6 +286,7 @@ def edit_cow(cow_id):
                 categories=Config.DISPOSAL_CATEGORIES,
                 breeds=Config.BREEDS,
                 age_groups=Config.AGE_GROUPS,
+                reason_age_rules=REASON_AGE_RULES,
                 today=today
             )
 
@@ -342,6 +345,7 @@ def edit_cow(cow_id):
         categories=Config.DISPOSAL_CATEGORIES,
         breeds=Config.BREEDS,
         age_groups=Config.AGE_GROUPS,
+        reason_age_rules=REASON_AGE_RULES,
         today=today
     )
 
@@ -472,6 +476,7 @@ def add_multiple_cows():
             breeds=Config.BREEDS,
             default_breed=Config.DEFAULT_BREED,
             age_groups=Config.AGE_GROUPS,
+            reason_age_rules=REASON_AGE_RULES,
             today=today_str,
             raw_cows_data=raw_data,
         )

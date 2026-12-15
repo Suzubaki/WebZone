@@ -425,8 +425,30 @@ $(document).ready(function() {
         return req;
     }
 
+    var REASON_AGE_RULES = {{ (reason_age_rules or []) | tojson }};
+
+    function isReasonCompatibleWithGroup(reason, ageGroup) {
+        if (!reason || !ageGroup) return true;
+        var rLow = reason.toLowerCase();
+        for (var i = 0; i < REASON_AGE_RULES.length; i++) {
+            var rule = REASON_AGE_RULES[i];
+            var matched = false;
+            for (var k = 0; k < rule.keywords.length; k++) {
+                if (rLow.indexOf(rule.keywords[k]) !== -1) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched && rule.allowed_groups.indexOf(ageGroup) === -1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     function loadCardReasons($card, category, preselect) {
         var $reasonSelect = $card.find('.cow-reason');
+        var ageGroup = ($card.find('.cow-age-group').val() || '').trim();
         if (!category) {
             $reasonSelect.empty().append('<option value="">Сначала выберите вид выбытия</option>').prop('disabled', true);
             return;
@@ -435,6 +457,7 @@ $(document).ready(function() {
         fetchReasonsForCategory(category).done(function(data) {
             $reasonSelect.empty().append('<option value="">Выберите причину</option>');
             $.each(data, function(_, reason) {
+                if (!isReasonCompatibleWithGroup(reason, ageGroup)) return;
                 var $opt = $('<option>', { value: reason, text: reason });
                 if (preselect && reason === preselect) $opt.prop('selected', true);
                 $reasonSelect.append($opt);
@@ -759,6 +782,10 @@ $(document).ready(function() {
             if (!$c.find('.cow-gestation').val()) $c.find('.cow-gestation').val(180);
         }
         updateCardLactationPhase($c, { fromGroupChange: true });
+        var curCat = $c.find('.cow-category').val();
+        if (curCat) {
+            loadCardReasons($c, curCat, $c.find('.cow-reason').val());
+        }
     });
 
     $('#cowCardsContainer').on('input change', '.cow-lactation', function() {
@@ -770,11 +797,13 @@ $(document).ready(function() {
         if (lactVal === 1 && curAg === 'Полновозрастные коровы (2+ лакт.)') {
             $c.find('.cow-age-group').val('Коровы 1-й лактации (первотёлки)');
             updateCardLactationPhase($c, { autoSwitchedMsg: 'ПВГ авто: Коровы 1-й лактации' });
+            if ($c.find('.cow-category').val()) loadCardReasons($c, $c.find('.cow-category').val(), $c.find('.cow-reason').val());
             return;
         }
         if (!isNaN(lactVal) && lactVal >= 2 && curAg === 'Коровы 1-й лактации (первотёлки)') {
             $c.find('.cow-age-group').val('Полновозрастные коровы (2+ лакт.)');
             updateCardLactationPhase($c, { autoSwitchedMsg: 'ПВГ авто: Полновозрастные (2+)' });
+            if ($c.find('.cow-category').val()) loadCardReasons($c, $c.find('.cow-category').val(), $c.find('.cow-reason').val());
             return;
         }
         syncLactationValidity($c);
@@ -869,6 +898,9 @@ $(document).ready(function() {
             if (!p.category) errs.push('Выберите вид выбытия.');
             if (!p.reason) errs.push('Выберите причину.');
             if (!p.disposal_date) errs.push('Укажите дату события.');
+            if (p.reason && p.age_group && !isReasonCompatibleWithGroup(p.reason, p.age_group)) {
+                errs.push('Причина «' + p.reason + '» несовместима с группой «' + p.age_group + '».');
+            }
 
             var lEl = $c.find('.cow-lactation').get(0);
             var dEl = $c.find('.cow-dim').get(0);

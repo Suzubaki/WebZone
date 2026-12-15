@@ -2257,6 +2257,89 @@ class CattleSystemTestCase(unittest.TestCase):
         conn.close()
         self.logout()
 
+    def test_27_reason_age_group_compatibility(self):
+        from config import today_local
+        from domain import check_reason_age_group_compatibility, validate_cow_payload
+
+        today_str = today_local().strftime('%Y-%m-%d')
+
+        incompatible_cases = [
+            ('Бычки на откорме', 0, 'выбраковка', 'Мастит'),
+            ('Бычки на откорме', 0, 'санитарный', 'Патологические роды'),
+            ('Бычки на откорме', 0, 'выбраковка', 'Яловость (более 120 дней)'),
+            ('Телята (до 6 мес.)', 0, 'выбраковка', 'Мастит'),
+            ('Телята (до 6 мес.)', 0, 'санитарный', 'Кетоз (тяжёлая форма)'),
+            ('Полновозрастные коровы (2+ лакт.)', 3, 'санитарный', 'Диспепсия телят'),
+            ('Полновозрастные коровы (2+ лакт.)', 3, 'выбраковка', 'Фримартинизм'),
+            ('Коровы 1-й лактации (первотёлки)', 1, 'выбраковка', 'Возрастная выбраковка (старше 5 лактаций)'),
+            ('Нетели (>18 мес.)', 0, 'выбраковка', 'Низкая молочная продуктивность'),
+            ('Сухостойные коровы', 2, 'выбраковка', 'Яловость (более 120 дней)'),
+        ]
+        for ag, lact, cat, reason in incompatible_cases:
+            err_msg = check_reason_age_group_compatibility(reason, ag)
+            self.assertIsNotNone(err_msg, f"Ожидалась несовместимость для {ag} + {reason}")
+            _, errs = validate_cow_payload({
+                'category': cat,
+                'reason': reason,
+                'disposal_date': today_str,
+                'age_group': ag,
+                'lactation': lact,
+                'is_pregnant': 0,
+            }, today_date=today_local())
+            self.assertTrue(len(errs) > 0, f"Ожидалась ошибка валидации для {ag} + {reason}")
+
+        compatible_cases = [
+            ('Телята (до 6 мес.)', 0, 'санитарный', 'Диспепсия телят'),
+            ('Бычки на откорме', 0, 'выбраковка', 'Травмы конечностей'),
+            ('Ремонтный молодняк (6–18 мес.)', 0, 'выбраковка', 'Фримартинизм'),
+            ('Полновозрастные коровы (2+ лакт.)', 3, 'выбраковка', 'Мастит'),
+            ('Полновозрастные коровы (2+ лакт.)', 6, 'выбраковка', 'Возрастная выбраковка (старше 5 лактаций)'),
+        ]
+        for ag, lact, cat, reason in compatible_cases:
+            self.assertIsNone(check_reason_age_group_compatibility(reason, ag))
+            _, errs = validate_cow_payload({
+                'category': cat,
+                'reason': reason,
+                'disposal_date': today_str,
+                'age_group': ag,
+                'lactation': lact,
+                'is_pregnant': 0,
+            }, today_date=today_local())
+            self.assertEqual(errs, [], f"Не ожидалась ошибка для {ag} + {reason}: {errs}")
+
+        self.login('farm1', 'Farm1Test#123')
+        res_get = self.client.get('/add_cow')
+        self.assertEqual(res_get.status_code, 200)
+        add_html = res_get.data.decode('utf-8')
+        self.assertIn('REASON_AGE_RULES', add_html)
+        self.assertIn('isReasonCompatibleWithGroup', add_html)
+
+        res_bulk = self.client.get('/add_multiple_cows')
+        self.assertEqual(res_bulk.status_code, 200)
+        bulk_html = res_bulk.data.decode('utf-8')
+        self.assertIn('REASON_AGE_RULES', bulk_html)
+        self.assertIn('isReasonCompatibleWithGroup', bulk_html)
+
+        csrf_tok = self._extract_csrf(res_get.data)
+        res_bad = self.client.post('/add_cow', data={
+            'csrf_token': csrf_tok,
+            'form_mode': 'cow',
+            'category': 'выбраковка',
+            'reason': 'Мастит',
+            'disposal_date': today_str,
+            'ear_tag': 'BYBULLMAST27',
+            'age_group': 'Бычки на откорме',
+            'lactation': '0',
+            'is_pregnant': '0',
+        }, follow_redirects=False)
+        self.assertEqual(res_bad.status_code, 200)
+        self.assertIn('несовместим', res_bad.data.decode('utf-8'))
+
+        conn = get_db_connection()
+        self.assertIsNone(conn.execute("SELECT id FROM cows WHERE ear_tag = 'BYBULLMAST27'").fetchone())
+        conn.close()
+        self.logout()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

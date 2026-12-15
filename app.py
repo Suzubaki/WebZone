@@ -104,9 +104,9 @@ NEW_LOGO_REL = os.path.join('public', 'assets', 'aistudio', '___________________
 
 def _get_new_logo_path():
     candidates = [
-        os.path.join(app.root_path, NEW_LOGO_REL),
         os.path.join(app.root_path, 'static', 'img', 'logo.png'),
         os.path.join(app.root_path, 'public', 'img', 'logo.png'),
+        os.path.join(app.root_path, NEW_LOGO_REL),
     ]
     for c in candidates:
         if os.path.exists(c) and os.path.isfile(c):

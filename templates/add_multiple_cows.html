@@ -247,7 +247,28 @@ $(document).ready(function() {
         return req;
     }
 
-    function populateReasonSelect($select, category, selectedReason) {
+    var REASON_AGE_RULES = {{ (reason_age_rules or []) | tojson }};
+
+    function isReasonCompatibleWithGroup(reason, ageGroup) {
+        if (!reason || !ageGroup) return true;
+        var rLow = reason.toLowerCase();
+        for (var i = 0; i < REASON_AGE_RULES.length; i++) {
+            var rule = REASON_AGE_RULES[i];
+            var matched = false;
+            for (var k = 0; k < rule.keywords.length; k++) {
+                if (rLow.indexOf(rule.keywords[k]) !== -1) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched && rule.allowed_groups.indexOf(ageGroup) === -1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function populateReasonSelect($select, category, selectedReason, ageGroup) {
         if (!category) {
             $select.empty().append($('<option>', { value: '', text: 'Сначала выберите вид...' })).prop('disabled', true);
             return;
@@ -257,6 +278,7 @@ $(document).ready(function() {
             $select.empty().append($('<option>', { value: '', text: 'Выберите причину...' }));
             for (var i = 0; i < list.length; i++) {
                 var rName = list[i];
+                if (ageGroup && !isReasonCompatibleWithGroup(rName, ageGroup)) continue;
                 var $opt = $('<option>', { value: rName, text: rName });
                 if (selectedReason && selectedReason === rName) {
                     $opt.prop('selected', true);
@@ -488,9 +510,9 @@ $(document).ready(function() {
         $tr.append($tdNum, $tdCat, $tdRea, $tdDate, $tdTag, $tdGroup, $tdLact, $tdMetrics, $tdPreg, $tdNotes, $tdAct);
 
         if (cat) {
-            populateReasonSelect($reaSel, cat, reason);
+            populateReasonSelect($reaSel, cat, reason, ageGroup);
         } else {
-            populateReasonSelect($reaSel, '', '');
+            populateReasonSelect($reaSel, '', '', ageGroup);
         }
         syncRowLactationAndPwg($tr, { fromGroupChange: prefill.fromGroupChange !== false && prefill.lactation === undefined });
         return $tr;
@@ -549,9 +571,15 @@ $(document).ready(function() {
         $box.append($wrap);
     }
 
-    // Шаблон причины при изменении вида выбытия в шапке
+    // Шаблон причины при изменении вида выбытия или ПВГ в шапке
     $('#tpl_category').on('change', function() {
-        populateReasonSelect($('#tpl_reason'), $(this).val(), '');
+        populateReasonSelect($('#tpl_reason'), $(this).val(), '', $('#tpl_age_group').val() || '');
+    });
+    $('#tpl_age_group').on('change', function() {
+        var tCat = $('#tpl_category').val();
+        if (tCat) {
+            populateReasonSelect($('#tpl_reason'), tCat, $('#tpl_reason').val(), $(this).val() || '');
+        }
     });
 
     $('#applyTemplateAllBtn').on('click', function() {
@@ -570,9 +598,12 @@ $(document).ready(function() {
                 syncRowLactationAndPwg($r, { fromGroupChange: true });
             }
             if (tBreed) $r.find('.row-breed').val(tBreed);
+            var effAg = $r.find('.row-age-group').val() || '';
             if (tCat) {
                 $r.find('.row-category').val(tCat);
-                populateReasonSelect($r.find('.row-reason'), tCat, tRea || '');
+                populateReasonSelect($r.find('.row-reason'), tCat, tRea || '', effAg);
+            } else if ($r.find('.row-category').val()) {
+                populateReasonSelect($r.find('.row-reason'), $r.find('.row-category').val(), $r.find('.row-reason').val(), effAg);
             }
         });
     });
@@ -589,13 +620,17 @@ $(document).ready(function() {
     $(document).on('change', '.row-category', function() {
         var $r = $(this).closest('tr.bulk-row');
         clearRowError($r);
-        populateReasonSelect($r.find('.row-reason'), $(this).val(), '');
+        populateReasonSelect($r.find('.row-reason'), $(this).val(), '', $r.find('.row-age-group').val() || '');
     });
 
     $(document).on('change', '.row-age-group', function() {
         var $r = $(this).closest('tr.bulk-row');
         clearRowError($r);
         syncRowLactationAndPwg($r, { fromGroupChange: true });
+        var curCat = $r.find('.row-category').val();
+        if (curCat) {
+            populateReasonSelect($r.find('.row-reason'), curCat, $r.find('.row-reason').val(), $(this).val() || '');
+        }
     });
 
     $(document).on('input change', '.row-lactation', function() {
@@ -607,11 +642,13 @@ $(document).ready(function() {
         if (lactVal === 1 && curAg === 'Полновозрастные коровы (2+ лакт.)') {
             $r.find('.row-age-group').val('Коровы 1-й лактации (первотёлки)');
             syncRowLactationAndPwg($r, { autoMsg: 'ПВГ → первотёлки' });
+            if ($r.find('.row-category').val()) populateReasonSelect($r.find('.row-reason'), $r.find('.row-category').val(), $r.find('.row-reason').val(), $r.find('.row-age-group').val());
             return;
         }
         if (!isNaN(lactVal) && lactVal >= 2 && curAg === 'Коровы 1-й лактации (первотёлки)') {
             $r.find('.row-age-group').val('Полновозрастные коровы (2+ лакт.)');
             syncRowLactationAndPwg($r, { autoMsg: 'ПВГ → 2+ лакт.' });
+            if ($r.find('.row-category').val()) populateReasonSelect($r.find('.row-reason'), $r.find('.row-category').val(), $r.find('.row-reason').val(), $r.find('.row-age-group').val());
             return;
         }
         syncRowLactationAndPwg($r);
